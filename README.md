@@ -67,4 +67,5 @@ Tests: `cd server; npm test` (needs the database).
 
 - **Database:** Neon, project `launchcheck`, AWS Europe Central 1 (Frankfurt).
 - **API:** Render web service defined in [render.yaml](render.yaml). Migrations run on every start; `DATABASE_URL` is set in the Render dashboard only.
-- **Client:** Vercel, root directory `client/`. A rewrite sends `/api/*` to the Render API, so the browser sees a single origin.
+- **API URL:** https://launchcheck-api-rtk0.onrender.com (free plan: sleeps after about 15 minutes idle, first request then takes up to a minute).
+- **Client:** Vercel, root directory `client/`. The rewrite in [client/vercel.json](client/vercel.json) sends `/api/*` to the Render API, so the browser sees a single origin. JSON allows no comments, so the explanation lives here.
