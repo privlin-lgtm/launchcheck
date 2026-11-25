@@ -1,0 +1,24 @@
+# Render Blueprint: defines the Express API service. Create it in Render with
+# New > Blueprint, then pick this repo. Render reads this file from main.
+services:
+  - type: web
+    name: launchcheck-api
+    runtime: node
+    plan: free
+    # Same region as the Neon database (AWS Europe Central 1, Frankfurt), so queries stay fast.
+    region: frankfurt
+    branch: main
+    # The API lives in server/; commands below run from there.
+    rootDir: server
+    buildCommand: npm ci
+    # Free plans have no pre-deploy step, so migrations run just before the server starts.
+    # Already-applied migrations are skipped, so this is safe on every restart.
+    startCommand: npm run migrate && npm start
+    # Render waits for this to answer 200 before switching traffic to a new deploy.
+    # It returns 503 if the database is unreachable, so a broken deploy never goes live.
+    healthCheckPath: /api/health
+    envVars:
+      # The Neon connection string. sync: false means Render asks for the value
+      # in its dashboard; it is never stored in this repo.
+      - key: DATABASE_URL
+        sync: false

@@ -1,0 +1,54 @@
+/* Base styles. Mobile first: the default layout fits a phone, wider screens get more room. */
+:root {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.5;
+  color-scheme: light dark;
+  --text: #1a1a1a;
+  --bg: #ffffff;
+  --card: #f4f5f7;
+  --good: #1a7f37;
+  --bad: #cf222e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e6e6e6;
+    --bg: #111418;
+    --card: #1c2128;
+    --good: #3fb950;
+    --bad: #ff7b72;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  color: var(--text);
+  background: var(--bg);
+}
+
+/* Centered column with a 16px side gutter, so nothing touches the phone's edge. */
+.container {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px 16px;
+}
+
+.card {
+  background: var(--card);
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.good {
+  color: var(--good);
+}
+
+.bad {
+  color: var(--bad);
+}
