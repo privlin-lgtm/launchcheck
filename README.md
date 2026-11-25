@@ -62,3 +62,9 @@ npm run dev        # app on http://localhost:5173
 ```
 
 Tests: `cd server; npm test` (needs the database).
+
+## Deployment
+
+- **Database:** Neon, project `launchcheck`, AWS Europe Central 1 (Frankfurt).
+- **API:** Render web service defined in [render.yaml](render.yaml). Migrations run on every start; `DATABASE_URL` is set in the Render dashboard only.
+- **Client:** Vercel, root directory `client/`. A rewrite sends `/api/*` to the Render API, so the browser sees a single origin.
