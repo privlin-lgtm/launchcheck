@@ -1,0 +1,13 @@
+import pg from 'pg';
+
+// Fail at startup, loudly, if the database is not configured.
+// A missing value must never fall back to a default that silently points elsewhere.
+if (!process.env.DATABASE_URL) {
+  throw new Error('DATABASE_URL is not set. Copy .env.example to server/.env and fill it in.');
+}
+
+// One shared connection pool for the whole API. Every query goes through it.
+// Neon needs TLS; its connection string carries sslmode=require, which pg reads.
+export const pool = new pg.Pool({
+  connectionString: process.env.DATABASE_URL,
+});
