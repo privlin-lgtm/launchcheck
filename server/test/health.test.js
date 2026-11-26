@@ -4,7 +4,8 @@ import { app } from '../src/app.js';
 import { pool } from '../src/db/pool.js';
 
 // Start the real app on a random free port and call it over HTTP.
-// Needs a reachable database (DATABASE_URL), like the app itself.
+// Needs a reachable database (DATABASE_URL) and JWT_SECRET, like the app itself.
+// Point DATABASE_URL at a local database, never production: other tests write rows.
 const server = app.listen(0);
 await new Promise((resolve) => server.once('listening', resolve));
 const base = `http://localhost:${server.address().port}`;

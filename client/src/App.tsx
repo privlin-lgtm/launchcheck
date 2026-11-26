@@ -1,13 +1,33 @@
 import { useEffect, useState } from 'react'
+import { AuthForm } from './components/AuthForm'
+import { useAppDispatch, useAppSelector } from './store'
+import { fetchMe, logout } from './store/authSlice'
 
 // Shape of the API's /api/health answer.
 type Health = { api: string; db: string; reason?: string }
 
-// Placeholder home page. It calls the API health check, so one look proves
-// that browser, API and database are connected (locally and after deploy).
+// Home page. Shows the log-in form or the logged-in user, plus the API health
+// check, so one look proves that browser, API and database are connected.
 function App() {
+  const dispatch = useAppDispatch()
+  const { user, checked, meError } = useAppSelector((state) => state.auth)
   const [health, setHealth] = useState<Health | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [logoutError, setLogoutError] = useState<string | null>(null)
+
+  // Restore the login from the cookie on page load.
+  useEffect(() => {
+    dispatch(fetchMe())
+  }, [dispatch])
+
+  async function onLogout() {
+    setLogoutError(null)
+    try {
+      await dispatch(logout()).unwrap()
+    } catch (err) {
+      setLogoutError((err as { message?: string }).message ?? 'Log-out failed. Try again.')
+    }
+  }
 
   useEffect(() => {
     fetch('/api/health')
@@ -22,6 +42,31 @@ function App() {
     <main className="container">
       <h1>LaunchCheck</h1>
       <p>Pre-launch safety checks for AI-built web apps.</p>
+
+      {!checked && <p>Checking your login…</p>}
+      {meError && (
+        <div className="card" role="alert">
+          <p className="bad">Could not check your login: {meError}</p>
+          <button type="button" onClick={() => dispatch(fetchMe())}>
+            Try again
+          </button>
+        </div>
+      )}
+      {checked && !user && <AuthForm />}
+      {user && (
+        <section className="card">
+          <h2>Your account</h2>
+          <p>Logged in as {user.email}</p>
+          {logoutError && (
+            <p className="bad" role="alert">
+              {logoutError}
+            </p>
+          )}
+          <button type="button" onClick={onLogout}>
+            Log out
+          </button>
+        </section>
+      )}
 
       <section className="card" aria-live="polite">
         <h2>System status</h2>
