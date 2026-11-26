@@ -7,15 +7,17 @@ import { authRouter } from './routes/auth.js';
 // Builds the Express app. index.js starts it; tests start it on a random port.
 export const app = express();
 
-// In production a request passes two proxies: Vercel's rewrite, then Render's load balancer.
-// Each adds an address to X-Forwarded-For. Trusting exactly 2 hops makes req.ip the
+// In production a request passes three proxies: Vercel's rewrite, Render's edge, then
+// Render's load balancer. Live test on 26 Nov: with 2, req.ip changed on every request
+// (the rate-limit count never went down). Trusting exactly 3 hops makes req.ip the
 // visitor's real IP, which the rate limits count by. Trusting more would let a visitor
 // fake their IP by sending their own X-Forwarded-For header.
-// shortcut: a request sent straight to the onrender.com URL has only one proxy hop, so its
+// shortcut: a request sent straight to the onrender.com URL has fewer proxy hops, so its
 // sender can fake the IP and dodge the per-IP limit; the per-account log-in limit still holds.
 // To close it, have Vercel add a secret header and refuse /api requests without it.
-// The hop count must be confirmed on the live site (see the PR's verification steps).
-app.set('trust proxy', 2);
+// Check after any hosting change: repeated requests must lower the RateLimit header's r= value,
+// and a faked X-Forwarded-For sent through Vercel must not reset it.
+app.set('trust proxy', 3);
 
 // Security headers on every response. LaunchCheck checks other sites' headers,
 // so its own API must pass the same check.
