@@ -45,6 +45,67 @@ body {
   padding: 16px;
 }
 
+.card + .card {
+  margin-top: 16px;
+}
+
+/* Form fields stacked with even spacing. */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 600;
+}
+
+/* 16px text stops phones zooming in on focus; 44px height is a comfortable tap target. */
+input,
+button {
+  font: inherit;
+  font-size: 16px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+
+input {
+  border: 1px solid #8c959f;
+  background: var(--bg);
+  color: var(--text);
+}
+
+button {
+  border: none;
+  background: #0969da;
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* A button that looks like a text link, for switching between log-in and sign-up. */
+button.link {
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  padding: 8px 0;
+  margin-top: 8px;
+}
+
+.hint {
+  margin: 0;
+  font-size: 14px;
+}
+
 .good {
   color: var(--good);
 }

@@ -22,3 +22,8 @@ services:
       # in its dashboard; it is never stored in this repo.
       - key: DATABASE_URL
         sync: false
+      # Signs the login tokens. generateValue makes Render create a random value once
+      # and keep it in its dashboard, so the key never exists in this repo or anywhere else.
+      # Changing it logs everyone out.
+      - key: JWT_SECRET
+        generateValue: true

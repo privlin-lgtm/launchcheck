@@ -1,9 +1,21 @@
+import cookieParser from 'cookie-parser';
 import express from 'express';
 import helmet from 'helmet';
 import { pool } from './db/pool.js';
+import { authRouter } from './routes/auth.js';
 
 // Builds the Express app. index.js starts it; tests start it on a random port.
 export const app = express();
+
+// In production a request passes two proxies: Vercel's rewrite, then Render's load balancer.
+// Each adds an address to X-Forwarded-For. Trusting exactly 2 hops makes req.ip the
+// visitor's real IP, which the rate limits count by. Trusting more would let a visitor
+// fake their IP by sending their own X-Forwarded-For header.
+// shortcut: a request sent straight to the onrender.com URL has only one proxy hop, so its
+// sender can fake the IP and dodge the per-IP limit; the per-account log-in limit still holds.
+// To close it, have Vercel add a secret header and refuse /api requests without it.
+// The hop count must be confirmed on the live site (see the PR's verification steps).
+app.set('trust proxy', 2);
 
 // Security headers on every response. LaunchCheck checks other sites' headers,
 // so its own API must pass the same check.
@@ -11,6 +23,12 @@ app.use(helmet());
 
 // Parse JSON request bodies, capped at 100 kB so a huge body cannot tie up the server.
 app.use(express.json({ limit: '100kb' }));
+
+// Read cookies into req.cookies; the login token travels in one.
+app.use(cookieParser());
+
+// Sign up, log in, log out, who am I.
+app.use('/api/auth', authRouter);
 
 // Health check: proves the API is running and can reach Postgres.
 // The client home page shows it, and the hosting platform can poll it.
