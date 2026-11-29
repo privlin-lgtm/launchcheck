@@ -1,5 +1,6 @@
 import { configureStore } from '@reduxjs/toolkit'
 import { useDispatch, useSelector } from 'react-redux'
+import appsReducer from './appsSlice'
 import authReducer from './authSlice'
 
 // The single Redux store for the app. Each slice owns one part of the state.
@@ -7,6 +8,7 @@ import authReducer from './authSlice'
 export const store = configureStore({
   reducer: {
     auth: authReducer,
+    apps: appsReducer,
   },
 })
 
