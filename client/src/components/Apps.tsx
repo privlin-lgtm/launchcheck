@@ -1,6 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useAppDispatch, useAppSelector } from '../store'
+import { api } from '../store/api'
 import { addApp, fetchApps, removeApp } from '../store/appsSlice'
+
+// One scan as POST /api/apps/:id/scans returns it.
+type Finding = { severity: string; title: string; details: { header?: string; value?: string | null } }
+type ScanResult = { scan: { status: 'done' | 'failed'; error: string | null }; findings: Finding[] }
+// Per app: still running, the result, or why the request itself failed.
+type ScanState = { running: true } | { result: ScanResult } | { error: string }
 
 // The logged-in user's apps: the "add an app" form and the list.
 // App renders this only when someone is logged in.
@@ -10,6 +17,9 @@ export function Apps() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [removeError, setRemoveError] = useState<string | null>(null)
+  // shortcut: the latest scan result lives only in this component until the report page
+  // (card 8) loads saved scans; the scans and findings are already saved on the server.
+  const [scans, setScans] = useState<Record<string, ScanState>>({})
 
   // Load the list when this view appears (after log-in or on page load).
   useEffect(() => {
@@ -32,6 +42,17 @@ export function Apps() {
       setError((err as { message?: string }).message ?? 'Could not add the app. Try again.')
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function onScan(id: string) {
+    if (scans[id] && 'running' in scans[id]) return
+    setScans((s) => ({ ...s, [id]: { running: true } }))
+    try {
+      const result = await api<ScanResult>(`/api/apps/${id}/scans`, { method: 'POST' })
+      setScans((s) => ({ ...s, [id]: { result } }))
+    } catch (err) {
+      setScans((s) => ({ ...s, [id]: { error: (err as Error).message } }))
     }
   }
 
@@ -115,14 +136,54 @@ export function Apps() {
                   {app.live_url}
                 </a>
                 <span className="hint">{app.repo_url}</span>
-                <button type="button" onClick={() => onRemove(app.id, app.live_url)}>
-                  Remove
-                </button>
+                <div className="row">
+                  <button
+                    type="button"
+                    aria-disabled={scans[app.id] && 'running' in scans[app.id]}
+                    onClick={() => onScan(app.id)}
+                  >
+                    {scans[app.id] && 'running' in scans[app.id] ? 'Checking headers…' : 'Check headers'}
+                  </button>
+                  <button type="button" className="secondary" onClick={() => onRemove(app.id, app.live_url)}>
+                    Remove
+                  </button>
+                </div>
+                <ScanOutcome state={scans[app.id]} />
               </li>
             ))}
           </ul>
         )}
       </section>
     </>
+  )
+}
+
+// The result of one headers scan under its app: the failure reason, "all good", or the findings.
+function ScanOutcome({ state }: { state?: ScanState }) {
+  if (!state || 'running' in state) return null
+  if ('error' in state) {
+    return (
+      <p className="bad" role="alert">
+        {state.error}
+      </p>
+    )
+  }
+  const { scan, findings } = state.result
+  if (scan.status === 'failed') {
+    return (
+      <p className="bad" role="alert">
+        {scan.error}
+      </p>
+    )
+  }
+  if (findings.length === 0) return <p className="good">All security headers are in place.</p>
+  return (
+    <ul className="findings">
+      {findings.map((f) => (
+        <li key={f.title}>
+          <span className={`severity ${f.severity}`}>{f.severity}</span> {f.title}
+        </li>
+      ))}
+    </ul>
   )
 }

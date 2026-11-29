@@ -116,12 +116,62 @@ button.link {
   gap: 12px;
 }
 
-.apps li {
+.apps > li {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
   overflow-wrap: anywhere;
+}
+
+/* Buttons side by side, wrapping on a narrow phone. */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* A less prominent button, for actions like Remove. */
+button.secondary {
+  background: none;
+  color: inherit;
+  border: 1px solid #8c959f;
+}
+
+/* Header findings: a severity label, then the problem. */
+.findings {
+  margin: 4px 0 0;
+  padding-left: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.severity {
+  display: inline-block;
+  min-width: 4.5em;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  text-align: center;
+  color: #ffffff;
+}
+
+/* Contrast-checked dark tones, so the white label text stays readable in both themes. */
+.severity.critical {
+  background: #82071e;
+}
+.severity.high {
+  background: #b42318;
+}
+.severity.medium {
+  background: #8a4b00;
+}
+.severity.low {
+  background: #57606a;
 }
 
 .good {

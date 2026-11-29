@@ -1,6 +1,8 @@
 import { isIP } from 'node:net';
 import { Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { requireAuth } from '../auth.js';
+import { fetchHeaders, headerFindings, scanFailureReason } from '../checks/headers.js';
 import { pool } from '../db/pool.js';
 
 // The logged-in user's apps: list, add, remove. Mounted at /api/apps.
@@ -104,4 +106,73 @@ appsRouter.delete('/:id', async (req, res) => {
   ]);
   if (!rowCount) return res.status(404).json({ error: 'App not found' });
   res.status(204).end();
+});
+
+// Per account: 10 scans per 15 minutes. Each scan makes our server request the app's
+// live URL, so this stops anyone using LaunchCheck to hammer a site.
+// shortcut: in memory, like the auth limits (see routes/auth.js).
+const scanLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (req) => req.userId,
+  message: { error: 'Too many scans. Try again in 15 minutes.' },
+});
+
+// POST /api/apps/:id/scans  ->  201 { scan, findings }.
+// Runs the security headers check now and saves the scan with its findings.
+// If the site cannot be reached, the scan is still saved, as failed with the reason.
+// shortcut: runs inside the request (at most 15 s). When the slower checks join
+// (secrets through the GitHub API), move scans to a background job and poll.
+appsRouter.post('/:id/scans', scanLimiter, async (req, res) => {
+  const { rows: apps } = await pool.query('select live_url from apps where id = $1 and user_id = $2', [
+    req.params.id,
+    req.userId,
+  ]);
+  if (!apps[0]) return res.status(404).json({ error: 'App not found' });
+  const { live_url: liveUrl } = apps[0];
+
+  // The scan row exists from the start, status 'running', so a crash mid-check leaves a trace.
+  const { rows: scans } = await pool.query('insert into scans (app_id) values ($1) returning id', [req.params.id]);
+  const scanId = scans[0].id;
+
+  let findings = [];
+  let error = null;
+  try {
+    findings = headerFindings((await fetchHeaders(liveUrl)).headers);
+  } catch (err) {
+    error = scanFailureReason(err, liveUrl);
+    console.error(`Scan ${scanId}: headers check failed`, err);
+  }
+
+  // Save all findings and finish the scan in one statement, so it is all or nothing.
+  // "where exists": the user may have removed the app (and with it this scan) mid-check.
+  let done;
+  try {
+    ({ rows: done } = await pool.query(
+      `with saved as (
+         insert into findings (scan_id, check_type, severity, title, details)
+         select $1, f.check_type, f.severity, f.title, f.details
+         from jsonb_to_recordset($4::jsonb) as f(check_type text, severity text, title text, details jsonb)
+         where exists (select 1 from scans where id = $1)
+       )
+       update scans set status = $2, error = $3, finished_at = now()
+       where id = $1
+       returning id, status, error, started_at, finished_at`,
+      [scanId, error ? 'failed' : 'done', error, JSON.stringify(findings)],
+    ));
+  } catch (err) {
+    // 23503: the scan was deleted in the same instant (foreign key). Same answer as below.
+    if (err.code === '23503') return res.status(404).json({ error: 'App not found' });
+    // Any other failure: never leave the scan 'running'. Best effort; the original error wins.
+    await pool
+      .query(`update scans set status = 'failed', error = 'Could not save the results', finished_at = now() where id = $1`, [scanId])
+      .catch(() => {});
+    throw err;
+  }
+  if (!done[0]) return res.status(404).json({ error: 'App not found' });
+  // shortcut: a server restart during the check still leaves the scan 'running'.
+  // The report page (card 8) should treat old 'running' scans as interrupted.
+  res.status(201).json({ scan: done[0], findings });
 });
