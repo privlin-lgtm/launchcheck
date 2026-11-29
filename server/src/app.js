@@ -2,6 +2,7 @@ import cookieParser from 'cookie-parser';
 import express from 'express';
 import helmet from 'helmet';
 import { pool } from './db/pool.js';
+import { appsRouter } from './routes/apps.js';
 import { authRouter } from './routes/auth.js';
 
 // Builds the Express app. index.js starts it; tests start it on a random port.
@@ -31,6 +32,9 @@ app.use(cookieParser());
 
 // Sign up, log in, log out, who am I.
 app.use('/api/auth', authRouter);
+
+// The logged-in user's apps. Every route there needs a login.
+app.use('/api/apps', appsRouter);
 
 // Health check: proves the API is running and can reach Postgres.
 // The client home page shows it, and the hosting platform can poll it.

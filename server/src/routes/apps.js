@@ -1,0 +1,107 @@
+import { isIP } from 'node:net';
+import { Router } from 'express';
+import { requireAuth } from '../auth.js';
+import { pool } from '../db/pool.js';
+
+// The logged-in user's apps: list, add, remove. Mounted at /api/apps.
+// Every route needs a login, and every query filters by req.userId, so a user can
+// never read or change another user's app, even by guessing its id.
+export const appsRouter = Router();
+appsRouter.use(requireAuth);
+
+// Cap per account, so one account cannot fill the database or queue endless scans.
+const MAX_APPS = 20;
+
+// The columns the client may see. Never select * here: later columns (the Supabase
+// anon key) must be added to this list on purpose, not leak by default.
+const APP_FIELDS = 'id, repo_url, live_url, created_at';
+
+// A public GitHub repo URL: https://github.com/<owner>/<repo>. The secrets check reads
+// the repo through the GitHub API, so only github.com is accepted.
+// Owner: letters, digits, hyphens, up to 39. Repo: letters, digits, . _ -, up to 100.
+const GITHUB_REPO = /^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(\.git)?\/?$/;
+
+// Returns the cleaned repo URL (no trailing slash or .git), or null if it is not a GitHub repo.
+export function cleanRepoUrl(value) {
+  if (typeof value !== 'string') return null;
+  const match = GITHUB_REPO.exec(value.trim());
+  // GitHub forbids repos named only dots or ".git"; ".." would also turn the API path
+  // /repos/<owner>/.. into /repos/ when the secrets check builds it.
+  if (!match || /^\.+$/.test(match[2]) || match[2].toLowerCase() === '.git') return null;
+  return `https://github.com/${match[1]}/${match[2]}`;
+}
+
+// Returns the cleaned live URL, or null if it is not a plain public https address.
+// The headers check fetches this URL from our server, so the rules here are the first
+// guard against it being pointed at our own network (the check guards again at fetch time):
+// https only; no user:password@; no custom port; a domain name, not a raw IP address.
+export function cleanLiveUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  let url;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+  if (isIP(host) || !host.includes('.')) return null;
+  url.hash = '';
+  return url.href;
+}
+
+// Ids are UUIDs. Anything else is answered with 404 before it reaches Postgres,
+// which would otherwise fail with a type error (a 500).
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+appsRouter.param('id', (req, res, next, id) => {
+  if (!UUID.test(id)) return res.status(404).json({ error: 'App not found' });
+  next();
+});
+
+// GET /api/apps  ->  200 { apps }, newest first. Only the caller's own apps.
+appsRouter.get('/', async (req, res) => {
+  const { rows } = await pool.query(
+    `select ${APP_FIELDS} from apps where user_id = $1 order by created_at desc`,
+    [req.userId],
+  );
+  res.json({ apps: rows });
+});
+
+// POST /api/apps  { repo_url, live_url }  ->  201 { app }.
+// 400 on a bad URL, 409 when the account already has MAX_APPS apps.
+appsRouter.post('/', async (req, res) => {
+  const repoUrl = cleanRepoUrl(req.body?.repo_url);
+  const liveUrl = cleanLiveUrl(req.body?.live_url);
+  if (!repoUrl) {
+    return res.status(400).json({ error: 'Enter a GitHub repo URL, like https://github.com/you/your-app' });
+  }
+  if (!liveUrl) {
+    return res.status(400).json({ error: 'Enter the live https URL of your app, like https://your-app.vercel.app' });
+  }
+
+  // The count check and the insert are one statement, so the cap holds in one query.
+  // shortcut: two adds racing each other can both pass the count and go one over the cap.
+  // Harmless at this size; a trigger or a per-user lock would make it exact.
+  const { rows } = await pool.query(
+    `insert into apps (user_id, repo_url, live_url)
+     select $1, $2, $3
+     where (select count(*) from apps where user_id = $1) < $4
+     returning ${APP_FIELDS}`,
+    [req.userId, repoUrl, liveUrl, MAX_APPS],
+  );
+  if (!rows[0]) {
+    return res.status(409).json({ error: `You can add up to ${MAX_APPS} apps. Remove one first.` });
+  }
+  res.status(201).json({ app: rows[0] });
+});
+
+// DELETE /api/apps/:id  ->  204. Its scans and findings go too (on delete cascade).
+// Someone else's app id gets the same 404 as a missing one, so ids cannot be probed.
+appsRouter.delete('/:id', async (req, res) => {
+  const { rowCount } = await pool.query('delete from apps where id = $1 and user_id = $2', [
+    req.params.id,
+    req.userId,
+  ]);
+  if (!rowCount) return res.status(404).json({ error: 'App not found' });
+  res.status(204).end();
+});

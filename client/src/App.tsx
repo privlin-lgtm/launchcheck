@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Apps } from './components/Apps'
 import { AuthForm } from './components/AuthForm'
 import { useAppDispatch, useAppSelector } from './store'
 import { fetchMe, logout } from './store/authSlice'
@@ -67,6 +68,8 @@ function App() {
           </button>
         </section>
       )}
+      {/* key: a different user gets a fresh component, so their own list loads. */}
+      {user && <Apps key={user.id} />}
 
       <section className="card" aria-live="polite">
         <h2>System status</h2>
