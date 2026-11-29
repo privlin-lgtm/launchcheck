@@ -133,6 +133,8 @@ test('URL cleaners accept the normal forms and reject the rest', () => {
   assert.equal(cleanRepoUrl('https://github.com/a-b/c.d_e/'), 'https://github.com/a-b/c.d_e');
   assert.equal(cleanRepoUrl('https://github.com/a/b/tree/main'), null);
   assert.equal(cleanRepoUrl(42), null);
+  assert.equal(cleanRepoUrl('https://github.com/a/..'), null);
+  assert.equal(cleanRepoUrl('https://github.com/a/.git'), null);
   assert.equal(cleanLiveUrl('https://app.example.com/path?q=1'), 'https://app.example.com/path?q=1');
   assert.equal(cleanLiveUrl('https://[::1]/'), null);
   assert.equal(cleanLiveUrl('javascript:alert(1)'), null);

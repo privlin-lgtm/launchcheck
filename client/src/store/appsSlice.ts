@@ -45,6 +45,9 @@ const appsSlice = createSlice({
   reducers: {},
   extraReducers: (builder) => {
     builder
+      // Start each load empty, so a list that arrived late for the previous user
+      // (after log-out) is never shown to the next one.
+      .addCase(fetchApps.pending, () => initialState)
       .addCase(fetchApps.fulfilled, (state, action) => {
         state.list = action.payload
         state.loaded = true

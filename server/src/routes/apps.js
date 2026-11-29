@@ -25,7 +25,10 @@ const GITHUB_REPO = /^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._
 export function cleanRepoUrl(value) {
   if (typeof value !== 'string') return null;
   const match = GITHUB_REPO.exec(value.trim());
-  return match ? `https://github.com/${match[1]}/${match[2]}` : null;
+  // GitHub forbids repos named only dots or ".git"; ".." would also turn the API path
+  // /repos/<owner>/.. into /repos/ when the secrets check builds it.
+  if (!match || /^\.+$/.test(match[2]) || match[2].toLowerCase() === '.git') return null;
+  return `https://github.com/${match[1]}/${match[2]}`;
 }
 
 // Returns the cleaned live URL, or null if it is not a plain public https address.
