@@ -147,16 +147,32 @@ appsRouter.post('/:id/scans', scanLimiter, async (req, res) => {
   }
 
   // Save all findings and finish the scan in one statement, so it is all or nothing.
-  const { rows: done } = await pool.query(
-    `with saved as (
-       insert into findings (scan_id, check_type, severity, title, details)
-       select $1, f.check_type, f.severity, f.title, f.details
-       from jsonb_to_recordset($4::jsonb) as f(check_type text, severity text, title text, details jsonb)
-     )
-     update scans set status = $2, error = $3, finished_at = now()
-     where id = $1
-     returning id, status, error, started_at, finished_at`,
-    [scanId, error ? 'failed' : 'done', error, JSON.stringify(findings)],
-  );
+  // "where exists": the user may have removed the app (and with it this scan) mid-check.
+  let done;
+  try {
+    ({ rows: done } = await pool.query(
+      `with saved as (
+         insert into findings (scan_id, check_type, severity, title, details)
+         select $1, f.check_type, f.severity, f.title, f.details
+         from jsonb_to_recordset($4::jsonb) as f(check_type text, severity text, title text, details jsonb)
+         where exists (select 1 from scans where id = $1)
+       )
+       update scans set status = $2, error = $3, finished_at = now()
+       where id = $1
+       returning id, status, error, started_at, finished_at`,
+      [scanId, error ? 'failed' : 'done', error, JSON.stringify(findings)],
+    ));
+  } catch (err) {
+    // 23503: the scan was deleted in the same instant (foreign key). Same answer as below.
+    if (err.code === '23503') return res.status(404).json({ error: 'App not found' });
+    // Any other failure: never leave the scan 'running'. Best effort; the original error wins.
+    await pool
+      .query(`update scans set status = 'failed', error = 'Could not save the results', finished_at = now() where id = $1`, [scanId])
+      .catch(() => {});
+    throw err;
+  }
+  if (!done[0]) return res.status(404).json({ error: 'App not found' });
+  // shortcut: a server restart during the check still leaves the scan 'running'.
+  // The report page (card 8) should treat old 'running' scans as interrupted.
   res.status(201).json({ scan: done[0], findings });
 });

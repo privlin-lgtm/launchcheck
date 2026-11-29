@@ -29,7 +29,12 @@ for (const [net, prefix] of [
 for (const [net, prefix] of [
   ['::', 128], // unspecified
   ['::1', 128], // loopback
+  ['::', 96], // IPv4-compatible (::127.0.0.1), deprecated
+  ['::ffff:0:0:0', 96], // SIIT-translated IPv4
   ['64:ff9b::', 96], // NAT64, can map to private IPv4
+  ['64:ff9b:1::', 48], // local-use NAT64
+  ['2001::', 32], // Teredo tunnels
+  ['2002::', 16], // 6to4 tunnels, embed any IPv4
   ['fc00::', 7], // unique local (private)
   ['fe80::', 10], // link-local
   ['ff00::', 8], // multicast
@@ -67,6 +72,10 @@ function assertSafeUrl(url) {
   if (url.port || url.username || url.password) throw scanError('it sends visitors to a custom port or a URL with a password');
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (isIP(host) && isPrivateAddress(host)) throw scanError('it points to a private network address');
+  // Same "needs a dot" rule as cleanLiveUrl, so a redirect to a one-word internal name
+  // (a private service on our host) is refused before DNS, and the error cannot reveal
+  // whether that name exists.
+  if (!isIP(host) && !host.includes('.')) throw scanError('it sends visitors to an address without a domain name');
 }
 
 // An error whose message is safe to show the user as the scan's failure reason.
@@ -117,6 +126,9 @@ export async function fetchHeaders(liveUrl) {
       url = new URL(res.headers.location, url);
       continue;
     }
+    // An error page (404, a WAF's 403 challenge, a 503) is not the app; grading its headers
+    // would give a wrong report, so the scan fails with the status instead.
+    if (res.status >= 400) throw scanError(`it answered HTTP ${res.status} instead of the app's page`);
     return { url: url.href, status: res.status, headers: res.headers };
   }
   throw scanError(`it redirected more than ${MAX_REDIRECTS} times`);
@@ -162,14 +174,16 @@ export function headerFindings(headers) {
   if (!hsts) {
     add('medium', 'No Strict-Transport-Security: browsers may still try plain http first', 'strict-transport-security');
   } else {
-    const maxAge = Number(/max-age=(\d+)/i.exec(hsts)?.[1] ?? 0);
+    // RFC 6797 allows the value in quotes: max-age="31536000".
+    const maxAge = Number(/max-age="?(\d+)/i.exec(hsts)?.[1] ?? 0);
     if (maxAge < HSTS_MIN_SECONDS) {
       add('low', 'Strict-Transport-Security max-age is under 180 days', 'strict-transport-security', hsts);
     }
   }
 
   const nosniff = headers['x-content-type-options'];
-  if (nosniff?.toLowerCase() !== 'nosniff') {
+  // Node joins a header sent twice with ", " ("nosniff, nosniff"); browsers use the first value.
+  if (nosniff?.split(',')[0].trim().toLowerCase() !== 'nosniff') {
     add('medium', 'X-Content-Type-Options is not "nosniff": browsers may guess file types', 'x-content-type-options', nosniff);
   }
 

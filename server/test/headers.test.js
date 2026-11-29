@@ -34,10 +34,10 @@ async function newUser(name) {
   return { id: user.id, cookie };
 }
 
-// An app row inserted straight into the database. https://localhost/ cannot be added
-// through the API (it needs a dot), which is exactly why it stands in for a host name
-// that resolves to a private address.
-async function appFor(user, liveUrl = 'https://localhost/') {
+// An app row inserted straight into the database. "localhost." (trailing dot) passes the
+// URL rules but resolves to 127.0.0.1 / ::1 without internet, so it stands in for any
+// public-looking host name that points at a private address: only the DNS guard stops it.
+async function appFor(user, liveUrl = 'https://localhost./') {
   const { rows } = await pool.query(
     `insert into apps (user_id, repo_url, live_url) values ($1, 'https://github.com/a/b', $2) returning id`,
     [user.id, liveUrl],
@@ -80,6 +80,17 @@ test('a well-configured page gets no findings', () => {
   assert.deepEqual(findings, [], 'CSP frame-ancestors counts as framing protection');
 });
 
+test('valid but unusual forms are not flagged: quoted HSTS max-age, nosniff sent twice', () => {
+  const findings = headerFindings({
+    'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+    'strict-transport-security': 'max-age="31536000"',
+    'x-content-type-options': 'nosniff, nosniff',
+    'referrer-policy': 'no-referrer',
+    'permissions-policy': 'camera=()',
+  });
+  assert.deepEqual(findings, []);
+});
+
 test('weak values are findings too: short HSTS, wrong nosniff, X-Powered-By', () => {
   const findings = headerFindings({
     'content-security-policy': "default-src 'self'",
@@ -98,7 +109,7 @@ test('weak values are findings too: short HSTS, wrong nosniff, X-Powered-By', ()
 });
 
 test('the private-network guard covers loopback, private, metadata and mapped addresses', () => {
-  for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '::1', 'fd00::1', '::ffff:127.0.0.1']) {
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '::1', 'fd00::1', '::ffff:127.0.0.1', '::7f00:1', '::ffff:0:7f00:1', '64:ff9b:1::a00:1', '2002:7f00:1::']) {
     assert.equal(isPrivateAddress(ip), true, ip);
   }
   for (const ip of ['8.8.8.8', '76.76.21.21', '2606:4700::1111']) {
@@ -107,10 +118,12 @@ test('the private-network guard covers loopback, private, metadata and mapped ad
 });
 
 test('fetchHeaders refuses private targets and plain http before sending anything', async () => {
-  await assert.rejects(fetchHeaders('https://localhost/'), { code: 'PRIVATE_ADDRESS' });
+  await assert.rejects(fetchHeaders('https://localhost./'), { code: 'PRIVATE_ADDRESS' });
+  await assert.rejects(fetchHeaders('https://localhost/'), /without a domain name/);
   await assert.rejects(fetchHeaders('https://127.0.0.1/'), /private network/);
   await assert.rejects(fetchHeaders('https://[::1]/'), /private network/);
   await assert.rejects(fetchHeaders('http://example.com/'), /non-https/);
+  await assert.rejects(fetchHeaders('https://some-internal-name/'), /without a domain name/);
 });
 
 test('scanning needs a login, and only the owner can scan an app', async () => {
