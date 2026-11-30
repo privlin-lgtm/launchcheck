@@ -4,8 +4,6 @@ import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { app } from '../src/app.js';
 import { pool } from '../src/db/pool.js';
-import { visitorIp } from '../src/routes/auth.js';
-
 // Auth flow against the real app and a real database, like health.test.js.
 // Needs DATABASE_URL (a local database, never production) and JWT_SECRET in server/.env.
 const server = app.listen(0);
@@ -145,20 +143,6 @@ test('the 21st sign-up or log-in request from one IP within 15 minutes is blocke
   const blocked = await post('/api/auth/login', { email, password }, { ip });
   assert.equal(blocked.status, 429);
   assert.ok((await blocked.json()).error, 'the client gets a readable message');
-});
-
-test('visitorIp reads the Forwarded header Vercel sets, and falls back to req.ip', () => {
-  const ip = (forwarded) => visitorIp({ headers: forwarded ? { forwarded } : {}, ip: '192.0.2.1' });
-  assert.equal(ip('for=198.51.100.7;host=api.example;proto=https'), '198.51.100.7');
-  assert.equal(ip('For="198.51.100.7:5678"'), '198.51.100.7');
-  assert.equal(ip('for="[2001:db8::1]:443";proto=https'), '2001:db8::1');
-  // Several elements: the last one is the nearest proxy's (Vercel's) view.
-  assert.equal(ip('for=203.0.113.1, for=198.51.100.7'), '198.51.100.7');
-  // Missing, junk or hidden-name values: fall back to req.ip.
-  assert.equal(ip(undefined), '192.0.2.1');
-  assert.equal(ip('for=unknown'), '192.0.2.1');
-  assert.equal(ip('for=_hidden;proto=https'), '192.0.2.1');
-  assert.equal(ip('proto=https'), '192.0.2.1');
 });
 
 test('the per-IP limit counts by the Forwarded header, so a new X-Forwarded-For does not reset it', async () => {

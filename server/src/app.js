@@ -14,7 +14,8 @@ export const app = express();
 // req.ip is a Vercel address the caller cannot fake. The per-IP log-in limit therefore
 // reads Vercel's Forwarded header instead (visitorIp in routes/auth.js).
 // Check after any hosting change: repeated log-in requests through Vercel must lower the
-// RateLimit header's r= value, and faked X-Forwarded-For or Forwarded headers must not reset it.
+// RateLimit header's r= value, faked X-Forwarded-For or Forwarded headers must not reset it,
+// and a second visitor IP (a phone on mobile data) must get its own count.
 app.set('trust proxy', 3);
 
 // Security headers on every response. LaunchCheck checks other sites' headers,

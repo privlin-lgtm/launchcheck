@@ -25,18 +25,31 @@ const tooMany = { error: 'Too many attempts. Try again in 15 minutes.' };
 // Tested live on 30 Nov: a faked Forwarded was overwritten, but a faked X-Forwarded-For
 // (leftmost entry) and X-Vercel-Forwarded-For were passed through, so neither can be
 // trusted and no trust proxy hop count finds the real IP. The last element is used, so
-// if Vercel ever appends instead of replacing, its own entry still wins.
+// if Vercel ever appends instead of replacing, its own entry still wins, as long as
+// Cloudflare and Render keep not touching Forwarded (true on 30 Nov). If either starts
+// appending, every visitor shares one bucket: re-check after any hosting change.
 // Without a usable header (local dev, tests, direct onrender.com calls) req.ip is used.
-// shortcut: a request sent straight to the onrender.com URL can fake Forwarded too, as it
-// could fake X-Forwarded-For before; the per-account log-in limit still holds there.
+// shortcut: a request sent straight to the onrender.com URL can set Forwarded itself, so it
+// can dodge the per-IP limit or fill another IP's count (locking that IP out of log-in for
+// 15 minutes); the per-account log-in limit still holds. To close it, have Vercel middleware
+// add a secret request header and refuse /api requests without it.
+let warnedFallback = false;
 export function visitorIp(req) {
   const last = (req.headers.forwarded ?? '').split(',').pop();
-  const value = /(?:^|;)\s*for="?([^";]+)/i.exec(last)?.[1] ?? '';
+  const value = (/(?:^|;)\s*for="?([^";]+)/i.exec(last)?.[1] ?? '').trim();
   // "[2001:db8::1]:443" -> 2001:db8::1, "1.2.3.4:5678" -> 1.2.3.4, plain values unchanged.
   const ip = value.startsWith('[')
     ? value.slice(1, value.indexOf(']'))
     : value.split(':').length === 2 ? value.split(':')[0] : value;
-  return isIP(ip) ? ip : req.ip;
+  if (isIP(ip)) return ip;
+  // Came through proxies but no usable Forwarded: Vercel likely changed its format, and
+  // req.ip is a Vercel address shared by many visitors. Say so once instead of failing silently.
+  if (req.headers['x-forwarded-for'] && !warnedFallback) {
+    warnedFallback = true;
+    console.warn('Per-IP limit: no usable Forwarded header behind a proxy, counting by req.ip.',
+      { forwarded: String(req.headers.forwarded ?? '(missing)').slice(0, 200) });
+  }
+  return req.ip;
 }
 
 // Per IP address: 20 sign-up or log-in requests per 15 minutes.
