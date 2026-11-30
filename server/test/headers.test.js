@@ -6,7 +6,8 @@ import { fetchHeaders, headerFindings, isPrivateAddress } from '../src/checks/he
 import { pool } from '../src/db/pool.js';
 
 // Check 2 (security headers): the pure header rules, the private-network guard,
-// and the scan route. No test needs the internet: real sites are checked by hand.
+// and the scan route (both checks, and the repo confirmation the secrets check needs).
+// No test needs the internet: real sites are checked by hand.
 const server = app.listen(0);
 await new Promise((resolve) => server.once('listening', resolve));
 const base = `http://localhost:${server.address().port}`;
@@ -45,8 +46,13 @@ async function appFor(user, liveUrl = 'https://localhost./') {
   return rows[0].id;
 }
 
-const scan = (appId, cookie) =>
-  fetch(`${base}/api/apps/${appId}/scans`, { method: 'POST', headers: cookie ? { cookie } : {} });
+// Start a scan; body is the optional JSON body ({ confirm_repo }).
+const scan = (appId, cookie, body) =>
+  fetch(`${base}/api/apps/${appId}/scans`, {
+    method: 'POST',
+    headers: { ...(cookie && { cookie }), ...(body && { 'content-type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  });
 
 let alice;
 let bob;
@@ -146,6 +152,40 @@ test('an unreachable or private target saves a failed scan with the reason', asy
   const { rows } = await pool.query('select status, error, finished_at from scans where id = $1', [body.scan.id]);
   assert.equal(rows[0].status, 'failed');
   assert.ok(rows[0].finished_at, 'the scan is finished, not left running');
+});
+
+test('without "I confirm this repo is mine" the secrets check is refused, and the scan says so', async () => {
+  const appId = await appFor(alice);
+  // No body, and a string "true" instead of true: neither counts as a confirmation.
+  for (const body of [undefined, { confirm_repo: 'true' }]) {
+    const res = await scan(appId, alice.cookie, body);
+    assert.equal(res.status, 201);
+    const result = await res.json();
+    assert.deepEqual(result.checks, { headers: 'failed', secrets: 'not_run' });
+    assert.equal(result.scan.repo_confirmed, false);
+    assert.match(result.scan.error, /Secrets check not run: tick "I confirm this repo is mine"/);
+    const { rows } = await pool.query('select repo_confirmed from scans where id = $1', [result.scan.id]);
+    assert.equal(rows[0].repo_confirmed, false, 'stored with the scan');
+  }
+});
+
+test('with the confirmation, the choice is stored and the secrets check runs (here: no token, so it fails loudly)', async () => {
+  const appId = await appFor(alice);
+  // The app runs in this process, so removing the token here keeps the test off the network.
+  const saved = process.env.GITHUB_TOKEN;
+  delete process.env.GITHUB_TOKEN;
+  try {
+    const res = await scan(appId, alice.cookie, { confirm_repo: true });
+    assert.equal(res.status, 201);
+    const result = await res.json();
+    assert.deepEqual(result.checks, { headers: 'failed', secrets: 'failed' });
+    assert.equal(result.scan.repo_confirmed, true);
+    assert.match(result.scan.error, /Could not read the GitHub repo a\/b: the server is missing its GitHub token\./);
+    const { rows } = await pool.query('select repo_confirmed from scans where id = $1', [result.scan.id]);
+    assert.equal(rows[0].repo_confirmed, true, 'stored with the scan');
+  } finally {
+    if (saved !== undefined) process.env.GITHUB_TOKEN = saved;
+  }
 });
 
 test('an account can run 10 scans per 15 minutes', async () => {
