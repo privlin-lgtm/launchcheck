@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { isIP } from 'node:net';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { COOKIE_NAME, cookieOptions, signToken, userIdFrom } from '../auth.js';
 import { pool } from '../db/pool.js';
 
@@ -19,8 +20,27 @@ const DUMMY_HASH = bcrypt.hashSync('no such user', BCRYPT_ROUNDS);
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
 const tooMany = { error: 'Too many attempts. Try again in 15 minutes.' };
 
+// The visitor's IP, for the per-IP limit. Live, every request comes through Vercel's
+// rewrite, and Vercel always replaces the Forwarded header with the address it saw.
+// Tested live on 30 Nov: a faked Forwarded was overwritten, but a faked X-Forwarded-For
+// (leftmost entry) and X-Vercel-Forwarded-For were passed through, so neither can be
+// trusted and no trust proxy hop count finds the real IP. The last element is used, so
+// if Vercel ever appends instead of replacing, its own entry still wins.
+// Without a usable header (local dev, tests, direct onrender.com calls) req.ip is used.
+// shortcut: a request sent straight to the onrender.com URL can fake Forwarded too, as it
+// could fake X-Forwarded-For before; the per-account log-in limit still holds there.
+export function visitorIp(req) {
+  const last = (req.headers.forwarded ?? '').split(',').pop();
+  const value = /(?:^|;)\s*for="?([^";]+)/i.exec(last)?.[1] ?? '';
+  // "[2001:db8::1]:443" -> 2001:db8::1, "1.2.3.4:5678" -> 1.2.3.4, plain values unchanged.
+  const ip = value.startsWith('[')
+    ? value.slice(1, value.indexOf(']'))
+    : value.split(':').length === 2 ? value.split(':')[0] : value;
+  return isIP(ip) ? ip : req.ip;
+}
+
 // Per IP address: 20 sign-up or log-in requests per 15 minutes.
-// Relies on app.set('trust proxy') in app.js to see the visitor's real IP.
+// ipKeyGenerator groups IPv6 addresses by /56, so one visitor can't rotate through their range.
 // shortcut: counts are kept in memory, so they reset on restart and are not shared
 // between instances. Fine for one free Render instance; move to Postgres or Redis to scale out.
 const ipLimiter = rateLimit({
@@ -28,6 +48,7 @@ const ipLimiter = rateLimit({
   limit: 20,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(visitorIp(req)),
   message: tooMany,
 });
 

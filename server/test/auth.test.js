@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { app } from '../src/app.js';
 import { pool } from '../src/db/pool.js';
+import { visitorIp } from '../src/routes/auth.js';
 
 // Auth flow against the real app and a real database, like health.test.js.
 // Needs DATABASE_URL (a local database, never production) and JWT_SECRET in server/.env.
@@ -27,10 +28,12 @@ after(async () => {
 let ipCounter = 0;
 const newIp = () => `203.0.113.${++ipCounter}`;
 
-// POST JSON to the API, from the given (made-up) client IP.
-function post(path, body, { ip = newIp(), cookie } = {}) {
+// POST JSON to the API, from the given (made-up) client IP. `forwarded` sets the
+// Forwarded header that Vercel adds live.
+function post(path, body, { ip = newIp(), cookie, forwarded } = {}) {
   const headers = { 'content-type': 'application/json', 'x-forwarded-for': ip };
   if (cookie) headers.cookie = cookie;
+  if (forwarded) headers.forwarded = forwarded;
   return fetch(`${base}${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
 }
 
@@ -142,4 +145,31 @@ test('the 21st sign-up or log-in request from one IP within 15 minutes is blocke
   const blocked = await post('/api/auth/login', { email, password }, { ip });
   assert.equal(blocked.status, 429);
   assert.ok((await blocked.json()).error, 'the client gets a readable message');
+});
+
+test('visitorIp reads the Forwarded header Vercel sets, and falls back to req.ip', () => {
+  const ip = (forwarded) => visitorIp({ headers: forwarded ? { forwarded } : {}, ip: '192.0.2.1' });
+  assert.equal(ip('for=198.51.100.7;host=api.example;proto=https'), '198.51.100.7');
+  assert.equal(ip('For="198.51.100.7:5678"'), '198.51.100.7');
+  assert.equal(ip('for="[2001:db8::1]:443";proto=https'), '2001:db8::1');
+  // Several elements: the last one is the nearest proxy's (Vercel's) view.
+  assert.equal(ip('for=203.0.113.1, for=198.51.100.7'), '198.51.100.7');
+  // Missing, junk or hidden-name values: fall back to req.ip.
+  assert.equal(ip(undefined), '192.0.2.1');
+  assert.equal(ip('for=unknown'), '192.0.2.1');
+  assert.equal(ip('for=_hidden;proto=https'), '192.0.2.1');
+  assert.equal(ip('proto=https'), '192.0.2.1');
+});
+
+test('the per-IP limit counts by the Forwarded header, so a new X-Forwarded-For does not reset it', async () => {
+  const forwarded = 'for=198.51.100.60;proto=https';
+  // 20 requests from one visitor, each with a different (faked) X-Forwarded-For.
+  for (let i = 0; i < 20; i++) {
+    const res = await post('/api/auth/signup', { email: 'not-an-email', password }, { forwarded });
+    assert.equal(res.status, 400);
+  }
+  assert.equal((await post('/api/auth/login', { email, password }, { forwarded })).status, 429);
+  // A different visitor behind the same proxy address still gets in.
+  const other = await post('/api/auth/signup', { email: 'not-an-email', password }, { forwarded: 'for=198.51.100.61' });
+  assert.equal(other.status, 400);
 });

@@ -9,15 +9,12 @@ import { authRouter } from './routes/auth.js';
 export const app = express();
 
 // In production a request passes three proxies: Vercel's rewrite, Render's edge, then
-// Render's load balancer. Live test on 26 Nov: with 2, req.ip changed on every request
-// (the rate-limit count never went down). Trusting exactly 3 hops makes req.ip the
-// visitor's real IP, which the rate limits count by. Trusting more would let a visitor
-// fake their IP by sending their own X-Forwarded-For header.
-// shortcut: a request sent straight to the onrender.com URL has fewer proxy hops, so its
-// sender can fake the IP and dodge the per-IP limit; the per-account log-in limit still holds.
-// To close it, have Vercel add a secret header and refuse /api requests without it.
-// Check after any hosting change: repeated requests must lower the RateLimit header's r= value,
-// and a faked X-Forwarded-For sent through Vercel must not reset it.
+// Render's load balancer. No hop count makes req.ip the visitor's IP: Vercel lets the
+// caller set the leftmost X-Forwarded-For entry (tested live 30 Nov), so with 3 hops
+// req.ip is a Vercel address the caller cannot fake. The per-IP log-in limit therefore
+// reads Vercel's Forwarded header instead (visitorIp in routes/auth.js).
+// Check after any hosting change: repeated log-in requests through Vercel must lower the
+// RateLimit header's r= value, and faked X-Forwarded-For or Forwarded headers must not reset it.
 app.set('trust proxy', 3);
 
 // Security headers on every response. LaunchCheck checks other sites' headers,
@@ -48,20 +45,6 @@ app.get('/api/health', async (req, res) => {
     console.error('Health check: database unreachable', err);
     res.status(503).json({ api: 'ok', db: 'down', reason: err.code ?? 'unknown' });
   }
-});
-
-// TEMPORARY (30 Nov): shows how the proxies in front of the API report the visitor's IP,
-// so the per-IP rate-limit key can be set from real data instead of guessed hop counts.
-// Returns only the caller's own addresses and a fixed list of proxy headers (never cookies).
-// Remove in the PR that fixes the rate-limit key.
-const IP_HEADERS = [
-  'x-forwarded-for', 'x-real-ip', 'x-vercel-forwarded-for',
-  'cf-connecting-ip', 'true-client-ip', 'forwarded',
-];
-app.get('/api/debug/ip', (req, res) => {
-  const headers = Object.fromEntries(IP_HEADERS.map((h) => [h, req.headers[h] ?? null]));
-  res.set('Cache-Control', 'no-store');
-  res.json({ ip: req.ip, ips: req.ips, socket: req.socket.remoteAddress, headers });
 });
 
 // Any other /api path: a JSON 404 instead of Express's default HTML page.

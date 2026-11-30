@@ -2,6 +2,8 @@
 
 Real decisions only, one line each: tried A, dropped because B, next C. Newest first. Read before proposing an approach.
 
+- 2026-11-30 Per-IP key: dropped trust proxy hop counts for good, because live data (temporary `/api/debug/ip`) showed Vercel passes a caller's own leftmost X-Forwarded-For and X-Vercel-Forwarded-For through, so no hop count finds the real IP. Next: key the limit on Vercel's Forwarded header, which Vercel always overwrites (tested with faked single, list, IPv6 and odd-case values); req.ip fallback. Debug route removed in the same PR.
+
 - 2026-11-29 Per-IP rate limit: fix skipped for now (Paul); the per-account limit (5 failed log-ins per email per 15 min) carries log-in. Reopened by Paul on 2026-11-30, before card 3, starting with the debug route below.
 - 2026-11-29 Scans: run inside the request (max 15 s), no job queue. Next: a background job when the slower checks (cards 3, 5) join.
 - 2026-11-26 trust proxy: tried 2 hops, then 3; neither fixed it, live `req.ip` is still one of a few proxy addresses (r= 18, 15, 17, 16, 17). 3 stays deployed (a faked X-Forwarded-For can't reset the count). Next: temporary `GET /api/debug/ip`, set the key from real headers, remove the route.
