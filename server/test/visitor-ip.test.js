@@ -21,17 +21,23 @@ test('visitorIp reads the Forwarded header Vercel sets, and falls back to req.ip
   assert.equal(ip('proto=https'), '192.0.2.1');
 });
 
-test('falling back behind a proxy logs one warning, not one per request', () => {
+test('falling back behind a proxy logs at most one warning an hour, not one per request', () => {
   const warn = mock.method(console, 'warn', () => {});
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
   try {
     // No X-Forwarded-For (local dev, the tests above): no warning.
     ip(undefined);
     assert.equal(warn.mock.callCount(), 0);
-    // Behind a proxy with an unusable Forwarded: warn once, then stay quiet.
+    // Behind a proxy with an unusable Forwarded: warn once, then stay quiet within the hour.
     assert.equal(ip('for=unknown', { 'x-forwarded-for': '203.0.113.5' }), '192.0.2.1');
     ip(undefined, { 'x-forwarded-for': '203.0.113.5' });
     assert.equal(warn.mock.callCount(), 1);
+    // An hour later it warns again.
+    mock.timers.tick(60 * 60 * 1000);
+    ip(undefined, { 'x-forwarded-for': '203.0.113.5' });
+    assert.equal(warn.mock.callCount(), 2);
   } finally {
+    mock.timers.reset();
     warn.mock.restore();
   }
 });

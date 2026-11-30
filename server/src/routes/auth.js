@@ -33,7 +33,9 @@ const tooMany = { error: 'Too many attempts. Try again in 15 minutes.' };
 // can dodge the per-IP limit or fill another IP's count (locking that IP out of log-in for
 // 15 minutes); the per-account log-in limit still holds. To close it, have Vercel middleware
 // add a secret request header and refuse /api requests without it.
-let warnedFallback = false;
+// At most one warning an hour, so a direct onrender.com caller can't use up the only one.
+const WARN_EVERY = 60 * 60 * 1000;
+let lastFallbackWarning = -Infinity;
 export function visitorIp(req) {
   const last = (req.headers.forwarded ?? '').split(',').pop();
   const value = (/(?:^|;)\s*for="?([^";]+)/i.exec(last)?.[1] ?? '').trim();
@@ -43,9 +45,9 @@ export function visitorIp(req) {
     : value.split(':').length === 2 ? value.split(':')[0] : value;
   if (isIP(ip)) return ip;
   // Came through proxies but no usable Forwarded: Vercel likely changed its format, and
-  // req.ip is a Vercel address shared by many visitors. Say so once instead of failing silently.
-  if (req.headers['x-forwarded-for'] && !warnedFallback) {
-    warnedFallback = true;
+  // req.ip is a Vercel address shared by many visitors. Say so instead of failing silently.
+  if (req.headers['x-forwarded-for'] && Date.now() - lastFallbackWarning >= WARN_EVERY) {
+    lastFallbackWarning = Date.now();
     console.warn('Per-IP limit: no usable Forwarded header behind a proxy, counting by req.ip.',
       { forwarded: String(req.headers.forwarded ?? '(missing)').slice(0, 200) });
   }
