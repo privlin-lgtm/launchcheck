@@ -207,7 +207,7 @@ function ScanOutcome({ state }: { state?: ScanState }) {
         </p>
       )}
       {clean('headers') && <p className="good">All security headers are in place.</p>}
-      {clean('secrets') && <p className="good">No secrets found in the repo.</p>}
+      {clean('secrets') && <p className="good">No known key formats found in the repo.</p>}
       {findings.length > 0 && (
         <ul className="findings">
           {findings.map((f, i) => (

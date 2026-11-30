@@ -14,7 +14,8 @@ const TOTAL_TIMEOUT_MS = 15_000;
 // Caps against a huge repo or a "zip bomb": the download as it arrives (gzipped), the
 // unpacked tar stream, and each single file. A file over the cap is skipped, not an error.
 const MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024;
-const MAX_UNPACKED_BYTES = 200 * 1024 * 1024;
+// 50 MB keeps the regex pass to a few seconds of CPU on Render's small instance.
+const MAX_UNPACKED_BYTES = 50 * 1024 * 1024;
 const MAX_FILE_BYTES = 1024 * 1024;
 // A repo full of matches would fill the database; the list stops here and says so.
 const MAX_FINDINGS = 50;
@@ -32,8 +33,38 @@ const PATTERNS = [
   // New OpenAI keys (sk-proj-..., sk-svcacct-..., sk-admin-...) and the older 48-character sk-... form.
   { id: 'openai-key', title: 'OpenAI API key in code', regex: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}|\bsk-[A-Za-z0-9]{48}\b/g },
   { id: 'google-api-key', title: 'Google API key in code', regex: /\bAIza[0-9A-Za-z_-]{35}/g },
-  { id: 'slack-token', title: 'Slack token in code', regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}/g },
-  { id: 'private-key', title: 'Private key in code', regex: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/g },
+  // Slack tokens start with a numeric team or user id: xoxb-123456-...
+  { id: 'slack-token', title: 'Slack token in code', regex: /\bxox[baprs]-\d{6,}-[A-Za-z0-9-]{6,}/g },
+  { id: 'slack-webhook', title: 'Slack webhook URL in code', regex: /hooks\.slack\.com\/services\/T[A-Za-z0-9_/]{20,}/g },
+  { id: 'stripe-webhook-secret', title: 'Stripe webhook signing secret in code', regex: /\bwhsec_[A-Za-z0-9]{24,}/g },
+  { id: 'supabase-secret-key', title: 'Supabase secret key in code', regex: /\bsb_secret_[A-Za-z0-9_-]{20,}/g },
+  // A Supabase service_role key is a JWT whose payload says "role":"service_role". The anon
+  // key has the same shape but is public by design, so only service_role counts.
+  {
+    id: 'supabase-service-role',
+    title: 'Supabase service_role key in code',
+    regex: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
+    keep: (jwt) => {
+      try {
+        return JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8')).role === 'service_role';
+      } catch {
+        return false;
+      }
+    },
+  },
+  // A Postgres URL that carries a user, a password and a host. A local database or a
+  // ${PLACEHOLDER} / <placeholder> password is not a leak.
+  {
+    id: 'database-url',
+    title: 'Database URL with a password in code',
+    regex: /\bpostgres(?:ql)?:\/\/[^\s:/@'"`]+:[^\s@'"`]+@[^\s/:?'"`]+/g,
+    keep: (url) => {
+      const [, password, host] = /:\/\/[^:]+:([^@]+)@(.+)$/.exec(url);
+      return !/^[$<{]/.test(password) && !/^(localhost|127\.0\.0\.1|db|postgres)$/i.test(host);
+    },
+  },
+  // RSA, EC, OPENSSH, ENCRYPTED and plain PKCS#8 keys, and PGP private key blocks.
+  { id: 'private-key', title: 'Private key in code', regex: /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----/g },
 ];
 
 // Documentation samples (AWS's AKIAIOSFODNN7EXAMPLE, "sk_live_example...") are not real keys.
@@ -66,7 +97,7 @@ export function skipPath(path) {
 
 // .env and .env.local hold real settings; .env.example and friends are meant to be shared.
 function isEnvFile(name) {
-  return /^\.env(\..+)?$/i.test(name) && !/\.(example|sample|template)$/i.test(name);
+  return /^\.env(\..+)?$/i.test(name) && !/\.(example|sample|template|dist|defaults)$/i.test(name);
 }
 
 // Keep only the first 4 characters, so the report shows which key it is without revealing it.
@@ -85,9 +116,9 @@ export function secretFindings(path, text) {
   }
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
-    for (const { id, title, regex } of PATTERNS) {
+    for (const { id, title, regex, keep } of PATTERNS) {
       for (const [match] of lines[i].matchAll(regex)) {
-        if (!SAMPLE.test(match)) add(id, title, i + 1, mask(match));
+        if (!SAMPLE.test(match) && (!keep || keep(match))) add(id, title, i + 1, mask(match));
       }
     }
   }
@@ -166,6 +197,21 @@ function watchRateLimit(headers) {
   }
 }
 
+// Turn GitHub API errors into reasons the user can act on. Other statuses pass through.
+function throwForApiError(res) {
+  if (res.status === 404) throw scanError('the repo was not found or is private (LaunchCheck reads public repos only)');
+  if ((res.status === 403 || res.status === 429) && res.headers.get('x-ratelimit-remaining') === '0') {
+    const reset = new Date(Number(res.headers.get('x-ratelimit-reset')) * 1000);
+    const at = Number.isNaN(reset.getTime()) ? 'later' : `after ${reset.toISOString().slice(11, 16)} UTC`;
+    throw scanError(`the GitHub rate limit is reached; try again ${at}`);
+  }
+  if (res.status === 401) {
+    console.error('Secrets check: GitHub refused GITHUB_TOKEN (401); it may be expired or revoked');
+    throw scanError("GitHub refused the server's token");
+  }
+  if (res.status === 301) throw scanError('the repo was renamed or moved; remove the app and add it with its new URL');
+}
+
 // Download the repo through the GitHub API and return its secrets findings.
 // repoUrl is already cleaned by cleanRepoUrl (routes/apps.js): https://github.com/<owner>/<repo>.
 export async function repoSecretFindings(repoUrl) {
@@ -180,12 +226,11 @@ export async function repoSecretFindings(repoUrl) {
   const [, owner, repo] = new URL(repoUrl).pathname.split('/');
   const signal = AbortSignal.timeout(TOTAL_TIMEOUT_MS);
 
-  // Step 1: ask the API for the default branch's tarball. It answers with a redirect to a
-  // short-lived download link on codeload.github.com; it is not followed automatically, so
-  // the token is never sent anywhere but api.github.com.
-  const api = await fetch(
-    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/tarball`,
-    {
+  // Both API calls go to api.github.com only. Redirects are never followed automatically,
+  // so the token is never sent anywhere else.
+  const base = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  const callApi = async (url) => {
+    const res = await fetch(url, {
       redirect: 'manual',
       signal,
       headers: {
@@ -194,26 +239,32 @@ export async function repoSecretFindings(repoUrl) {
         'x-github-api-version': '2022-11-28',
         'user-agent': USER_AGENT,
       },
-    },
-  );
-  watchRateLimit(api.headers);
+    });
+    watchRateLimit(res.headers);
+    throwForApiError(res);
+    return res;
+  };
+
+  // Step 1: the repo's details. Refuse anything not marked public, in code, so a token
+  // that can read private repos (a classic token, a wrong setting) still cannot expose
+  // the token owner's private repos to other users.
+  const meta = await callApi(base);
+  if (meta.status !== 200) {
+    await meta.body?.cancel();
+    throw scanError(`GitHub answered HTTP ${meta.status}`);
+  }
+  if ((await meta.json()).private !== false) {
+    throw scanError('the repo is private (LaunchCheck reads public repos only)');
+  }
+
+  // Step 2: ask for the default branch's tarball. GitHub answers with a redirect to a
+  // short-lived download link on codeload.github.com.
+  const api = await callApi(`${base}/tarball`);
   // Only the status and headers are needed; free the connection.
   await api.body?.cancel();
-
-  if (api.status === 404) throw scanError('the repo was not found or is private (LaunchCheck reads public repos only)');
-  if ((api.status === 403 || api.status === 429) && api.headers.get('x-ratelimit-remaining') === '0') {
-    const reset = new Date(Number(api.headers.get('x-ratelimit-reset')) * 1000);
-    const at = Number.isNaN(reset.getTime()) ? 'later' : `after ${reset.toISOString().slice(11, 16)} UTC`;
-    throw scanError(`the GitHub rate limit is reached; try again ${at}`);
-  }
-  if (api.status === 401) {
-    console.error('Secrets check: GitHub refused GITHUB_TOKEN (401); it may be expired or revoked');
-    throw scanError("GitHub refused the server's token");
-  }
-  if (api.status === 301) throw scanError('the repo was renamed or moved; remove the app and add it with its new URL');
   if (api.status !== 302 && api.status !== 307) throw scanError(`GitHub answered HTTP ${api.status}`);
 
-  // Step 2: download from codeload.github.com only, without the token. Any other address
+  // Step 3: download from codeload.github.com only, without the token. Any other address
   // in the redirect is refused, so our server never fetches somewhere unexpected.
   let download;
   try {

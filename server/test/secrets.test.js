@@ -27,8 +27,20 @@ const FAKE = {
   'openai-key': 'sk-' + 'proj-' + 'Ab3_'.repeat(12),
   'google-api-key': 'AI' + 'za' + 'Sy' + 'D4'.repeat(16) + 'x',
   'slack-token': 'xox' + 'b-' + '1234567890-abcdefghij',
+  'slack-webhook': 'hooks.slack.com/' + 'services/' + 'T0123ABCD/B0123ABCD/' + 'Qw3'.repeat(8),
+  'stripe-webhook-secret': 'wh' + 'sec_' + 'Lm4n'.repeat(7),
+  'supabase-secret-key': 'sb_' + 'secret_' + 'Pz8'.repeat(9),
+  // A JWT whose payload is {"role":"service_role"}, built at run time.
+  'supabase-service-role': jwt({ role: 'service_role' }),
+  'database-url': 'postgres' + 'ql://app:' + 'Xk92mPqT' + '@db.abcd.supabase.co',
   'private-key': '-----BEGIN ' + 'RSA PRIVATE KEY-----',
 };
+
+// header.payload.signature, base64url-encoded like a real JWT.
+function jwt(payload) {
+  const part = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  return `${part({ alg: 'HS256', typ: 'JWT' })}.${part(payload)}.${'s1g'.repeat(10)}`;
+}
 
 test('each key format is found, with its file, line and a masked value', () => {
   for (const [pattern, key] of Object.entries(FAKE)) {
@@ -55,6 +67,10 @@ test('documentation samples and ordinary code give no findings', () => {
     'const skeleton = "sk-loading-spinner";',
     'const url = "https://github.com/you/your-app";',
     'password = process.env.DB_PASSWORD',
+    'xox' + 'b-----------', // dashes only, not a Slack token
+    jwt({ role: 'anon' }), // the Supabase anon key is public by design
+    'postgres' + '://postgres:postgres@localhost:5432/app', // a local database
+    'postgres' + 'ql://user:${DB_PASSWORD}@db.acme.org/app', // a placeholder password
   ];
   assert.deepEqual(secretFindings('src/app.js', samples.join('\n')), []);
 });
@@ -64,7 +80,7 @@ test('a committed .env file is a finding; .env.example and friends are not', () 
     const findings = secretFindings(path, 'PORT=3000\n');
     assert.deepEqual(findings.map((f) => f.details.pattern), ['env-file'], path);
   }
-  for (const path of ['.env.example', 'server/.env.sample', '.env.template', 'docs/env.md']) {
+  for (const path of ['.env.example', 'server/.env.sample', '.env.template', '.env.dist', '.env.defaults', 'docs/env.md']) {
     assert.deepEqual(secretFindings(path, 'PORT=3000\n'), [], path);
   }
 });
@@ -122,6 +138,23 @@ test('more than 50 secrets are cut to 50 plus one line saying how many more', as
   const findings = await tarballFindings(githubTarball([['src/keys.js', many]]));
   assert.equal(findings.length, 51);
   assert.match(findings.at(-1).title, /^10 more possible secrets found/);
+});
+
+test('PGP private key blocks count as private keys', () => {
+  const findings = secretFindings('keys/me.asc', '-----BEGIN ' + 'PGP PRIVATE KEY BLOCK-----');
+  assert.deepEqual(findings.map((f) => f.details.pattern), ['private-key']);
+});
+
+test('a repo over 50 MB unpacked is refused with a plain reason', async () => {
+  // Zeros compress to almost nothing, so this is also the "zip bomb" case.
+  const err = await tarballFindings(githubTarball([['big.bin', Buffer.alloc(51 * 1024 * 1024)]])).catch((e) => e);
+  assert.match(secretsFailureReason(err, 'https://github.com/you/app'), /over 50 MB unpacked/);
+});
+
+test('a download that stalls is stopped by the timeout, not left hanging', async () => {
+  const stalled = new Readable({ read() {} }); // never sends a byte
+  const err = await tarballFindings(stalled, AbortSignal.timeout(50)).catch((e) => e);
+  assert.match(secretsFailureReason(err, 'https://github.com/you/app'), /took longer than 15 seconds/);
 });
 
 test('a damaged download fails with a plain reason', async () => {
