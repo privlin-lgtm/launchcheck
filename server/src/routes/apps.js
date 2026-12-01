@@ -2,7 +2,8 @@ import { isIP } from 'node:net';
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { requireAuth } from '../auth.js';
-import { fetchHeaders, headerFindings, scanFailureReason } from '../checks/headers.js';
+import { fetchHeaders, headerFindings, scanError, scanFailureReason } from '../checks/headers.js';
+import { repoSecretFindings, secretsFailureReason } from '../checks/secrets.js';
 import { pool } from '../db/pool.js';
 
 // The logged-in user's apps: list, add, remove. Mounted at /api/apps.
@@ -109,7 +110,8 @@ appsRouter.delete('/:id', async (req, res) => {
 });
 
 // Per account: 10 scans per 15 minutes. Each scan makes our server request the app's
-// live URL, so this stops anyone using LaunchCheck to hammer a site.
+// live URL and download its repo, so this stops anyone using LaunchCheck to hammer a site
+// or use up the GitHub token's hourly allowance.
 // shortcut: in memory, like the auth limits (see routes/auth.js).
 const scanLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -120,31 +122,70 @@ const scanLimiter = rateLimit({
   message: { error: 'Too many scans. Try again in 15 minutes.' },
 });
 
-// POST /api/apps/:id/scans  ->  201 { scan, findings }.
-// Runs the security headers check now and saves the scan with its findings.
-// If the site cannot be reached, the scan is still saved, as failed with the reason.
-// shortcut: runs inside the request (at most 15 s). When the slower checks join
-// (secrets through the GitHub API), move scans to a background job and poll.
+// POST /api/apps/:id/scans  { confirm_repo }  ->  201 { scan, checks, findings }.
+// Runs the security headers check and the secrets check side by side and saves the scan
+// with all findings. checks says how each check ended: 'done', 'failed' or 'not_run'.
+// The secrets check reads the whole repo, so it runs only when the user ticked
+// "I confirm this repo is mine" (confirm_repo: true); the choice is stored on the scan.
+// If a check fails or is not run, the other check's findings are still saved, and the
+// scan is saved as failed with every reason, so a missing check is never silent.
+// shortcut: runs inside the request (each check at most 15 s, in parallel). If scans get
+// slower (card 5), move them to a background job and poll.
 appsRouter.post('/:id/scans', scanLimiter, async (req, res) => {
-  const { rows: apps } = await pool.query('select live_url from apps where id = $1 and user_id = $2', [
+  const { rows: apps } = await pool.query('select repo_url, live_url from apps where id = $1 and user_id = $2', [
     req.params.id,
     req.userId,
   ]);
   if (!apps[0]) return res.status(404).json({ error: 'App not found' });
-  const { live_url: liveUrl } = apps[0];
+  const { repo_url: repoUrl, live_url: liveUrl } = apps[0];
+  // Only a real true counts; "true", 1 or a missing body do not.
+  const repoConfirmed = req.body?.confirm_repo === true;
 
   // The scan row exists from the start, status 'running', so a crash mid-check leaves a trace.
-  const { rows: scans } = await pool.query('insert into scans (app_id) values ($1) returning id', [req.params.id]);
+  const { rows: scans } = await pool.query(
+    'insert into scans (app_id, repo_confirmed) values ($1, $2) returning id',
+    [req.params.id, repoConfirmed],
+  );
   const scanId = scans[0].id;
 
-  let findings = [];
-  let error = null;
-  try {
-    findings = headerFindings((await fetchHeaders(liveUrl)).headers);
-  } catch (err) {
-    error = scanFailureReason(err, liveUrl);
-    console.error(`Scan ${scanId}: headers check failed`, err);
-  }
+  // Each check: its name, its run, and how its failure is told to the user.
+  const notConfirmed = scanError('Secrets check not run: tick "I confirm this repo is mine" to scan the repo.');
+  const checks = [
+    {
+      name: 'headers',
+      run: async () => headerFindings((await fetchHeaders(liveUrl)).headers),
+      reason: (err) => scanFailureReason(err, liveUrl),
+    },
+    {
+      name: 'secrets',
+      run: async () => {
+        if (!repoConfirmed) throw notConfirmed;
+        return repoSecretFindings(repoUrl);
+      },
+      reason: (err) => secretsFailureReason(err, repoUrl),
+    },
+  ];
+  const results = await Promise.allSettled(checks.map((check) => check.run()));
+
+  const findings = [];
+  const reasons = [];
+  const outcome = {};
+  results.forEach((result, i) => {
+    const { name, reason } = checks[i];
+    if (result.status === 'fulfilled') {
+      findings.push(...result.value);
+      outcome[name] = 'done';
+    } else if (result.reason === notConfirmed) {
+      // Refused on purpose, not an error: no log line, just the reason for the user.
+      reasons.push(notConfirmed.userMessage);
+      outcome[name] = 'not_run';
+    } else {
+      reasons.push(reason(result.reason));
+      outcome[name] = 'failed';
+      console.error(`Scan ${scanId}: ${name} check failed`, result.reason);
+    }
+  });
+  const error = reasons.length ? reasons.join(' ') : null;
 
   // Save all findings and finish the scan in one statement, so it is all or nothing.
   // "where exists": the user may have removed the app (and with it this scan) mid-check.
@@ -159,7 +200,7 @@ appsRouter.post('/:id/scans', scanLimiter, async (req, res) => {
        )
        update scans set status = $2, error = $3, finished_at = now()
        where id = $1
-       returning id, status, error, started_at, finished_at`,
+       returning id, status, error, repo_confirmed, started_at, finished_at`,
       [scanId, error ? 'failed' : 'done', error, JSON.stringify(findings)],
     ));
   } catch (err) {
@@ -174,5 +215,5 @@ appsRouter.post('/:id/scans', scanLimiter, async (req, res) => {
   if (!done[0]) return res.status(404).json({ error: 'App not found' });
   // shortcut: a server restart during the check still leaves the scan 'running'.
   // The report page (card 8) should treat old 'running' scans as interrupted.
-  res.status(201).json({ scan: done[0], findings });
+  res.status(201).json({ scan: done[0], checks: outcome, findings });
 });

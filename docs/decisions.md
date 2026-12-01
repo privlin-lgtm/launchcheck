@@ -2,6 +2,10 @@
 
 Real decisions only, one line each: tried A, dropped because B, next C. Newest first. Read before proposing an approach.
 
+- 2026-11-30 Secrets check, repo reading: GitHub trees plus one contents call per file dropped, because each scan would cost dozens of the token's 5,000 calls an hour. A hand-written tar reader also dropped (Paul). Next: one tarball call per scan, read as a stream with `tar-stream`, with download, unpacked and per-file caps.
+- 2026-11-30 Secrets check, safety limit (approved by Ziv): it reads only the user's own app. Each scan needs an "I confirm this repo is mine" tick, stored on the scan (`scans.repo_confirmed`); without it the server refuses the secrets check and says so. The headers check still runs.
+- 2026-11-30 GitHub token: no anonymous fallback (60 calls an hour, shared Render IP), because a check that fails at random is worse than one that fails loudly. A missing or refused token fails the secrets check with its reason. The token has public-repo read access only, and the check also refuses any repo GitHub does not mark public (one extra API call), so no one can scan Paul's private repos even with a wrongly set token.
+
 - 2026-11-30 Per-IP key: dropped trust proxy hop counts for good, because live data (temporary `/api/debug/ip`) showed Vercel passes a caller's own leftmost X-Forwarded-For and X-Vercel-Forwarded-For through, so no hop count finds the real IP. Next: key the limit on Vercel's Forwarded header, which Vercel always overwrites (tested with faked single, list, IPv6 and odd-case values); req.ip fallback. Debug route removed in the same PR.
 
 - 2026-11-29 Per-IP rate limit: fix skipped for now (Paul); the per-account limit (5 failed log-ins per email per 15 min) carries log-in. Reopened by Paul on 2026-11-30, before card 3, starting with the debug route below.

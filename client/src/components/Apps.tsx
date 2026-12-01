@@ -3,9 +3,20 @@ import { useAppDispatch, useAppSelector } from '../store'
 import { api } from '../store/api'
 import { addApp, fetchApps, removeApp } from '../store/appsSlice'
 
-// One scan as POST /api/apps/:id/scans returns it.
-type Finding = { severity: string; title: string; details: { header?: string; value?: string | null } }
-type ScanResult = { scan: { status: 'done' | 'failed'; error: string | null }; findings: Finding[] }
+// One scan as POST /api/apps/:id/scans returns it. Headers findings carry the header name;
+// secrets findings carry the file, the line and the masked value.
+type Finding = {
+  check_type: 'headers' | 'secrets'
+  severity: string
+  title: string
+  details: { header?: string; value?: string | null; file?: string | null; line?: number | null; match?: string | null }
+}
+type CheckOutcome = 'done' | 'failed' | 'not_run'
+type ScanResult = {
+  scan: { status: 'done' | 'failed'; error: string | null }
+  checks: { headers: CheckOutcome; secrets: CheckOutcome }
+  findings: Finding[]
+}
 // Per app: still running, the result, or why the request itself failed.
 type ScanState = { running: true } | { result: ScanResult } | { error: string }
 
@@ -20,6 +31,9 @@ export function Apps() {
   // shortcut: the latest scan result lives only in this component until the report page
   // (card 8) loads saved scans; the scans and findings are already saved on the server.
   const [scans, setScans] = useState<Record<string, ScanState>>({})
+  // Per app: whether "I confirm this repo is mine" is ticked. The secrets check only runs
+  // when it is; the server stores the choice with the scan and refuses the check without it.
+  const [confirmed, setConfirmed] = useState<Record<string, boolean>>({})
 
   // Load the list when this view appears (after log-in or on page load).
   useEffect(() => {
@@ -49,7 +63,10 @@ export function Apps() {
     if (scans[id] && 'running' in scans[id]) return
     setScans((s) => ({ ...s, [id]: { running: true } }))
     try {
-      const result = await api<ScanResult>(`/api/apps/${id}/scans`, { method: 'POST' })
+      const result = await api<ScanResult>(`/api/apps/${id}/scans`, {
+        method: 'POST',
+        body: { confirm_repo: confirmed[id] === true },
+      })
       setScans((s) => ({ ...s, [id]: { result } }))
     } catch (err) {
       setScans((s) => ({ ...s, [id]: { error: (err as Error).message } }))
@@ -136,13 +153,21 @@ export function Apps() {
                   {app.live_url}
                 </a>
                 <span className="hint">{app.repo_url}</span>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={confirmed[app.id] === true}
+                    onChange={(e) => setConfirmed((c) => ({ ...c, [app.id]: e.target.checked }))}
+                  />
+                  I confirm this repo is mine (needed for the secrets check)
+                </label>
                 <div className="row">
                   <button
                     type="button"
                     aria-disabled={scans[app.id] && 'running' in scans[app.id]}
                     onClick={() => onScan(app.id)}
                   >
-                    {scans[app.id] && 'running' in scans[app.id] ? 'Checking headers…' : 'Check headers'}
+                    {scans[app.id] && 'running' in scans[app.id] ? 'Scanning…' : 'Scan'}
                   </button>
                   <button type="button" className="secondary" onClick={() => onRemove(app.id, app.live_url)}>
                     Remove
@@ -158,7 +183,9 @@ export function Apps() {
   )
 }
 
-// The result of one headers scan under its app: the failure reason, "all good", or the findings.
+// The result of one scan under its app: why a check failed or did not run (if any),
+// an "all good" line for each check that ran clean, then the findings.
+// A failed check never hides the other check's findings.
 function ScanOutcome({ state }: { state?: ScanState }) {
   if (!state || 'running' in state) return null
   if ('error' in state) {
@@ -168,22 +195,37 @@ function ScanOutcome({ state }: { state?: ScanState }) {
       </p>
     )
   }
-  const { scan, findings } = state.result
-  if (scan.status === 'failed') {
-    return (
-      <p className="bad" role="alert">
-        {scan.error}
-      </p>
-    )
-  }
-  if (findings.length === 0) return <p className="good">All security headers are in place.</p>
+  const { scan, checks, findings } = state.result
+  // "All good" only for a check that actually ran and found nothing.
+  const clean = (check: 'headers' | 'secrets') =>
+    checks[check] === 'done' && !findings.some((f) => f.check_type === check)
   return (
-    <ul className="findings">
-      {findings.map((f) => (
-        <li key={f.title}>
-          <span className={`severity ${f.severity}`}>{f.severity}</span> {f.title}
-        </li>
-      ))}
-    </ul>
+    <>
+      {scan.error && (
+        <p className="bad" role="alert">
+          {scan.error}
+        </p>
+      )}
+      {clean('headers') && <p className="good">All security headers are in place.</p>}
+      {clean('secrets') && <p className="good">No known key formats found in the repo.</p>}
+      {findings.length > 0 && (
+        <ul className="findings">
+          {findings.map((f, i) => (
+            // Two secrets can share a title (the same key type twice), so the index is part of the key.
+            <li key={`${i}-${f.title}`}>
+              <span className={`severity ${f.severity}`}>{f.severity}</span> {f.title}
+              {f.details.file && (
+                <span className="hint">
+                  {' '}
+                  in {f.details.file}
+                  {f.details.line ? `:${f.details.line}` : ''}
+                  {f.details.match ? ` (${f.details.match})` : ''}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   )
 }

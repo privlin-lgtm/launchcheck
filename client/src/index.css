@@ -79,6 +79,22 @@ input {
   color: var(--text);
 }
 
+/* A checkbox with its text beside it; the whole 44px-high label is the tap target. */
+label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: normal;
+}
+
+label.check input {
+  min-height: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
 button {
   border: none;
   background: #0969da;

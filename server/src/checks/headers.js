@@ -79,7 +79,8 @@ function assertSafeUrl(url) {
 }
 
 // An error whose message is safe to show the user as the scan's failure reason.
-function scanError(reason) {
+// Also used by the secrets check (checks/secrets.js).
+export function scanError(reason) {
   const err = new Error(reason);
   err.userMessage = reason;
   return err;
