@@ -122,6 +122,19 @@ button.link {
   font-size: 14px;
 }
 
+/* The optional Supabase group on the add-app form: a light frame, same spacing as the form. */
+fieldset {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid #8c959f;
+  border-radius: 6px;
+}
+
+legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
 /* App list: one block per app; long URLs wrap instead of widening the page on a phone. */
 .apps {
   list-style: none;

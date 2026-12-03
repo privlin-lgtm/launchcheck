@@ -7,10 +7,20 @@ export type App = {
   id: string
   repo_url: string
   live_url: string
+  // The optional Supabase project and the tables its check reads. The key is never sent back.
+  supabase_url: string | null
+  supabase_tables: string[] | null
   created_at: string
 }
 
-export type NewApp = { repo_url: string; live_url: string }
+// Supabase fields are optional: all three or none (the server checks).
+export type NewApp = {
+  repo_url: string
+  live_url: string
+  supabase_url?: string
+  supabase_key?: string
+  supabase_tables?: string
+}
 
 type AppsState = {
   list: App[]

@@ -2,6 +2,10 @@
 
 Real decisions only, one line each: tried A, dropped because B, next C. Newest first. Read before proposing an approach.
 
+- 2026-12-03 Supabase check, table list: listing tables from the PostgREST OpenAPI root dropped, because on 2 Dec it answered a publishable key with 401 "Secret API key required". Next: the user types up to 20 table names (`apps.supabase_tables`, migration 003). A name that is not found fails the check by name and keeps the other tables' findings; an app with no Supabase project gets 'skipped', not a failed scan.
+- 2026-12-03 Supabase check gate: `apps.ownership_confirmed_at` (001_init) dropped, because the per-scan tick (`scans.repo_confirmed`) already gates the secrets check and one tick for both checks is simpler. The column stays unused; its 001 comment is out of date (applied migrations are never edited).
+- 2026-12-03 Supabase keys: accept `sb_publishable_` keys and legacy anon JWTs (`role: anon`); refuse `sb_secret_` and service_role keys at add time and again before every check. Checking the JWT's `ref` against the URL dropped, because a mismatch already fails the scan loudly ("Supabase refused the key").
+
 - 1 Dec 2026: the video is 2 minutes, per the course coordinator's submission reminder (was 2:30).
 - 2026-12-01 Front-end headers: a CSP with any outside host or 'unsafe-inline' dropped, because the Vite build has no inline scripts or styles, fonts are system fonts and the API is same-origin through the Vercel rewrite. Next: every directive 'self' (img-src also data:), set in `client/vercel.json`; HSTS left to Vercel's default. A server test (`server/test/vercel-headers.test.js`) runs our own headers check on that file.
 - 2026-11-30 Secrets check, repo reading: GitHub trees plus one contents call per file dropped, because each scan would cost dozens of the token's 5,000 calls an hour. A hand-written tar reader also dropped (Paul). Next: one tarball call per scan, read as a stream with `tar-stream`, with download, unpacked and per-file caps.
