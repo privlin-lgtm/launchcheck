@@ -40,7 +40,7 @@ Scope: [final-project-scope-draft-2026-11-20.md](final-project-scope-draft-2026-
 | Day | Work | Card |
 |---|---|---|
 | Mon 14 (after BNI) | Code comment pass (DI requires comments), README with screenshots | 10 |
-| Tue 15 | Ziv slot at 18:00 (show the finished app), then record the 2:30 video | 10 |
+| Tue 15 | Ziv slot at 18:00 (show the finished app), then record the 2-minute video | 10 |
 | Wed 16 | Finish and deploy the portfolio site | 11 |
 | Thu 17 (session) | Slides from the 10-part outline; first full timed rehearsal, live scan included | 10 |
 | Sun 20, afternoon | Second rehearsal, record a backup video of the demo in case the wifi fails, check the live deploy | 10 |
