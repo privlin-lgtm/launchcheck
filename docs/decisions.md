@@ -2,6 +2,7 @@
 
 Real decisions only, one line each: tried A, dropped because B, next C. Newest first. Read before proposing an approach.
 
+- 1 Dec 2026: the video is 2 minutes, per the course coordinator's submission reminder (was 2:30).
 - 2026-12-01 Front-end headers: a CSP with any outside host or 'unsafe-inline' dropped, because the Vite build has no inline scripts or styles, fonts are system fonts and the API is same-origin through the Vercel rewrite. Next: every directive 'self' (img-src also data:), set in `client/vercel.json`; HSTS left to Vercel's default. A server test (`server/test/vercel-headers.test.js`) runs our own headers check on that file.
 - 2026-11-30 Secrets check, repo reading: GitHub trees plus one contents call per file dropped, because each scan would cost dozens of the token's 5,000 calls an hour. A hand-written tar reader also dropped (Paul). Next: one tarball call per scan, read as a stream with `tar-stream`, with download, unpacked and per-file caps.
 - 2026-11-30 Secrets check, safety limit (approved by Ziv): it reads only the user's own app. Each scan needs an "I confirm this repo is mine" tick, stored on the scan (`scans.repo_confirmed`); without it the server refuses the secrets check and says so. The headers check still runs.
