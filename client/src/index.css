@@ -207,6 +207,11 @@ button.secondary {
   color: var(--good);
 }
 
+/* The scan score (card 6): the first line of a scan result. */
+.score {
+  font-weight: 600;
+}
+
 .bad {
   color: var(--bad);
 }

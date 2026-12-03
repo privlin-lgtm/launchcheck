@@ -22,7 +22,9 @@ type Finding = {
 // 'skipped': only the Supabase check, when the app has no Supabase project (not a failure).
 type CheckOutcome = 'done' | 'failed' | 'not_run' | 'skipped'
 type ScanResult = {
-  scan: { status: 'done' | 'failed'; error: string | null }
+  // score: 0 to 100, or null when a check failed or did not run (see server/src/score.js).
+  // Optional: an API from before card 6 sends none.
+  scan: { status: 'done' | 'failed'; error: string | null; score?: number | null }
   checks: { headers: CheckOutcome; secrets: CheckOutcome; supabase: CheckOutcome }
   findings: Finding[]
 }
@@ -247,8 +249,8 @@ export function Apps() {
   )
 }
 
-// The result of one scan under its app: why a check failed or did not run (if any),
-// an "all good" line for each check that ran clean, then the findings.
+// The result of one scan under its app: the score (or why there is none), why a check failed
+// or did not run (if any), an "all good" line for each check that ran clean, then the findings.
 // A failed check never hides the other check's findings.
 function ScanOutcome({ state }: { state?: ScanState }) {
   if (!state || 'running' in state) return null
@@ -263,8 +265,20 @@ function ScanOutcome({ state }: { state?: ScanState }) {
   // "All good" only for a check that actually ran and found nothing.
   const clean = (check: Finding['check_type']) =>
     checks[check] === 'done' && !findings.some((f) => f.check_type === check)
+  // The checks that kept this scan from a score; the reason for each is in scan.error below.
+  const incomplete = (Object.keys(checks) as Finding['check_type'][]).filter(
+    (check) => checks[check] === 'failed' || checks[check] === 'not_run',
+  )
   return (
     <>
+      {/* typeof, not !== null: an API from before card 6 sends no score at all. */}
+      {typeof scan.score === 'number' && <p className="score">Score: {scan.score} / 100</p>}
+      {incomplete.length > 0 && (
+        <p className="score">
+          No score: the {new Intl.ListFormat('en').format(incomplete)} {incomplete.length === 1 ? 'check' : 'checks'}{' '}
+          did not complete.
+        </p>
+      )}
       {scan.error && (
         <p className="bad" role="alert">
           {scan.error}
