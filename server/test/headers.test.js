@@ -154,16 +154,16 @@ test('an unreachable or private target saves a failed scan with the reason', asy
   assert.ok(rows[0].finished_at, 'the scan is finished, not left running');
 });
 
-test('without "I confirm this repo is mine" the secrets check is refused, and the scan says so', async () => {
+test('without "I confirm this app is mine" the secrets check is refused, and the scan says so', async () => {
   const appId = await appFor(alice);
   // No body, and a string "true" instead of true: neither counts as a confirmation.
   for (const body of [undefined, { confirm_repo: 'true' }]) {
     const res = await scan(appId, alice.cookie, body);
     assert.equal(res.status, 201);
     const result = await res.json();
-    assert.deepEqual(result.checks, { headers: 'failed', secrets: 'not_run' });
+    assert.deepEqual(result.checks, { headers: 'failed', secrets: 'not_run', supabase: 'skipped' });
     assert.equal(result.scan.repo_confirmed, false);
-    assert.match(result.scan.error, /Secrets check not run: tick "I confirm this repo is mine"/);
+    assert.match(result.scan.error, /Secrets check not run: tick "I confirm this app is mine"/);
     const { rows } = await pool.query('select repo_confirmed from scans where id = $1', [result.scan.id]);
     assert.equal(rows[0].repo_confirmed, false, 'stored with the scan');
   }
@@ -178,7 +178,7 @@ test('with the confirmation, the choice is stored and the secrets check runs (he
     const res = await scan(appId, alice.cookie, { confirm_repo: true });
     assert.equal(res.status, 201);
     const result = await res.json();
-    assert.deepEqual(result.checks, { headers: 'failed', secrets: 'failed' });
+    assert.deepEqual(result.checks, { headers: 'failed', secrets: 'failed', supabase: 'skipped' });
     assert.equal(result.scan.repo_confirmed, true);
     assert.match(result.scan.error, /Could not read the GitHub repo a\/b: the server is missing its GitHub token\./);
     const { rows } = await pool.query('select repo_confirmed from scans where id = $1', [result.scan.id]);

@@ -4,17 +4,26 @@ import { api } from '../store/api'
 import { addApp, fetchApps, removeApp } from '../store/appsSlice'
 
 // One scan as POST /api/apps/:id/scans returns it. Headers findings carry the header name;
-// secrets findings carry the file, the line and the masked value.
+// secrets findings carry the file, the line and the masked value; Supabase findings carry
+// the table name (its title already says it).
 type Finding = {
-  check_type: 'headers' | 'secrets'
+  check_type: 'headers' | 'secrets' | 'supabase'
   severity: string
   title: string
-  details: { header?: string; value?: string | null; file?: string | null; line?: number | null; match?: string | null }
+  details: {
+    header?: string
+    value?: string | null
+    file?: string | null
+    line?: number | null
+    match?: string | null
+    table?: string
+  }
 }
-type CheckOutcome = 'done' | 'failed' | 'not_run'
+// 'skipped': only the Supabase check, when the app has no Supabase project (not a failure).
+type CheckOutcome = 'done' | 'failed' | 'not_run' | 'skipped'
 type ScanResult = {
   scan: { status: 'done' | 'failed'; error: string | null }
-  checks: { headers: CheckOutcome; secrets: CheckOutcome }
+  checks: { headers: CheckOutcome; secrets: CheckOutcome; supabase: CheckOutcome }
   findings: Finding[]
 }
 // Per app: still running, the result, or why the request itself failed.
@@ -31,8 +40,8 @@ export function Apps() {
   // shortcut: the latest scan result lives only in this component until the report page
   // (card 8) loads saved scans; the scans and findings are already saved on the server.
   const [scans, setScans] = useState<Record<string, ScanState>>({})
-  // Per app: whether "I confirm this repo is mine" is ticked. The secrets check only runs
-  // when it is; the server stores the choice with the scan and refuses the check without it.
+  // Per app: whether "I confirm this app is mine" is ticked. The secrets and Supabase checks
+  // only run when it is; the server stores the choice with the scan and refuses them without it.
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({})
 
   // Load the list when this view appears (after log-in or on page load).
@@ -46,7 +55,15 @@ export function Apps() {
     if (busy) return
     const formEl = event.currentTarget
     const form = new FormData(formEl)
-    const app = { repo_url: String(form.get('repo_url')), live_url: String(form.get('live_url')) }
+    const field = (name: string) => String(form.get(name) ?? '')
+    // Empty Supabase fields mean "no Supabase project"; the server checks they come together.
+    const app = {
+      repo_url: field('repo_url'),
+      live_url: field('live_url'),
+      supabase_url: field('supabase_url'),
+      supabase_key: field('supabase_key'),
+      supabase_tables: field('supabase_tables'),
+    }
     setBusy(true)
     setError(null)
     try {
@@ -117,6 +134,48 @@ export function Apps() {
           <p id="live-url-hint" className="hint">
             Only add apps you own. LaunchCheck only reads them; it never changes anything.
           </p>
+          <fieldset className="stack">
+            <legend>Supabase project (optional)</legend>
+            <label>
+              Project URL
+              <input
+                name="supabase_url"
+                type="url"
+                inputMode="url"
+                placeholder="https://abcdefghijklmnopqrst.supabase.co"
+                aria-describedby="supabase-hint"
+              />
+            </label>
+            <label>
+              Publishable or anon key
+              {/* Plain text on purpose: it is a public key, and a password-type field makes browsers
+                  autofill the LaunchCheck log-in password here. */}
+              <input
+                name="supabase_key"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={1000}
+                placeholder="sb_publishable_..."
+                aria-describedby="supabase-hint"
+              />
+            </label>
+            <label>
+              Table names to check
+              <input
+                name="supabase_tables"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="customers, orders"
+                aria-describedby="supabase-hint"
+              />
+            </label>
+            <p id="supabase-hint" className="hint">
+              Up to 20 tables, separated by commas. LaunchCheck asks each one for a single row with the public
+              key and stores only the names of readable tables. Never enter a secret or service_role key.
+            </p>
+          </fieldset>
           {error && (
             <p id="add-app-error" className="bad" role="alert">
               {error}
@@ -153,13 +212,18 @@ export function Apps() {
                   {app.live_url}
                 </a>
                 <span className="hint">{app.repo_url}</span>
+                {app.supabase_url && (
+                  <span className="hint">
+                    Supabase: {new URL(app.supabase_url).hostname} ({app.supabase_tables?.join(', ')})
+                  </span>
+                )}
                 <label className="check">
                   <input
                     type="checkbox"
                     checked={confirmed[app.id] === true}
                     onChange={(e) => setConfirmed((c) => ({ ...c, [app.id]: e.target.checked }))}
                   />
-                  I confirm this repo is mine (needed for the secrets check)
+                  I confirm this app is mine (needed for the secrets and Supabase checks)
                 </label>
                 <div className="row">
                   <button
@@ -197,7 +261,7 @@ function ScanOutcome({ state }: { state?: ScanState }) {
   }
   const { scan, checks, findings } = state.result
   // "All good" only for a check that actually ran and found nothing.
-  const clean = (check: 'headers' | 'secrets') =>
+  const clean = (check: Finding['check_type']) =>
     checks[check] === 'done' && !findings.some((f) => f.check_type === check)
   return (
     <>
@@ -208,6 +272,12 @@ function ScanOutcome({ state }: { state?: ScanState }) {
       )}
       {clean('headers') && <p className="good">All security headers are in place.</p>}
       {clean('secrets') && <p className="good">No known key formats found in the repo.</p>}
+      {clean('supabase') && (
+        <p className="good">
+          No readable tables found. (A table with row-level security on and an empty table look the same.)
+        </p>
+      )}
+      {checks.supabase === 'skipped' && <p className="hint">Supabase check skipped: no project added.</p>}
       {findings.length > 0 && (
         <ul className="findings">
           {findings.map((f, i) => (
