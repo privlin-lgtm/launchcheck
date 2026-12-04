@@ -24,24 +24,30 @@ const RATE_LIMIT_WARN_AT = 100;
 
 // Known key formats. Each is specific enough to have few false alarms; generic
 // "password = ..." rules are left out on purpose (too many false positives).
-// Severities are a first pass; card 6 (severity rules and the score) may adjust them.
-const PATTERNS = [
-  { id: 'aws-access-key', title: 'AWS access key ID in code', regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
-  { id: 'github-token', title: 'GitHub token in code', regex: /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b/g },
-  { id: 'stripe-live-key', title: 'Stripe live secret key in code', regex: /\b[sr]k_live_[A-Za-z0-9]{20,}\b/g },
-  { id: 'anthropic-key', title: 'Anthropic API key in code', regex: /\bsk-ant-[A-Za-z0-9_-]{20,}/g },
+// Severity rules (card 6): a key that opens an account or data directly is critical, like
+// an open Supabase table. Keys with a narrower reach stay high: a Google API key (often a
+// browser key limited by referrer), a Slack webhook (post-only), a Stripe webhook secret
+// (forges events, opens no data).
+// Exported for the test that every pattern has a fake key and a known severity: a pattern
+// without one would make the whole scan fail to save.
+export const PATTERNS = [
+  { id: 'aws-access-key', severity: 'critical', title: 'AWS access key ID in code', regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
+  { id: 'github-token', severity: 'critical', title: 'GitHub token in code', regex: /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b/g },
+  { id: 'stripe-live-key', severity: 'critical', title: 'Stripe live secret key in code', regex: /\b[sr]k_live_[A-Za-z0-9]{20,}\b/g },
+  { id: 'anthropic-key', severity: 'critical', title: 'Anthropic API key in code', regex: /\bsk-ant-[A-Za-z0-9_-]{20,}/g },
   // New OpenAI keys (sk-proj-..., sk-svcacct-..., sk-admin-...) and the older 48-character sk-... form.
-  { id: 'openai-key', title: 'OpenAI API key in code', regex: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}|\bsk-[A-Za-z0-9]{48}\b/g },
-  { id: 'google-api-key', title: 'Google API key in code', regex: /\bAIza[0-9A-Za-z_-]{35}/g },
+  { id: 'openai-key', severity: 'critical', title: 'OpenAI API key in code', regex: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}|\bsk-[A-Za-z0-9]{48}\b/g },
+  { id: 'google-api-key', severity: 'high', title: 'Google API key in code', regex: /\bAIza[0-9A-Za-z_-]{35}/g },
   // Slack tokens start with a numeric team or user id: xoxb-123456-...
-  { id: 'slack-token', title: 'Slack token in code', regex: /\bxox[baprs]-\d{6,}-[A-Za-z0-9-]{6,}/g },
-  { id: 'slack-webhook', title: 'Slack webhook URL in code', regex: /hooks\.slack\.com\/services\/T[A-Za-z0-9_/]{20,}/g },
-  { id: 'stripe-webhook-secret', title: 'Stripe webhook signing secret in code', regex: /\bwhsec_[A-Za-z0-9]{24,}/g },
-  { id: 'supabase-secret-key', title: 'Supabase secret key in code', regex: /\bsb_secret_[A-Za-z0-9_-]{20,}/g },
+  { id: 'slack-token', severity: 'critical', title: 'Slack token in code', regex: /\bxox[baprs]-\d{6,}-[A-Za-z0-9-]{6,}/g },
+  { id: 'slack-webhook', severity: 'high', title: 'Slack webhook URL in code', regex: /hooks\.slack\.com\/services\/T[A-Za-z0-9_/]{20,}/g },
+  { id: 'stripe-webhook-secret', severity: 'high', title: 'Stripe webhook signing secret in code', regex: /\bwhsec_[A-Za-z0-9]{24,}/g },
+  { id: 'supabase-secret-key', severity: 'critical', title: 'Supabase secret key in code', regex: /\bsb_secret_[A-Za-z0-9_-]{20,}/g },
   // A Supabase service_role key is a JWT whose payload says "role":"service_role". The anon
   // key has the same shape but is public by design, so only service_role counts.
   {
     id: 'supabase-service-role',
+    severity: 'critical',
     title: 'Supabase service_role key in code',
     regex: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
     keep: (jwt) => {
@@ -56,6 +62,7 @@ const PATTERNS = [
   // ${PLACEHOLDER} / <placeholder> password is not a leak.
   {
     id: 'database-url',
+    severity: 'critical',
     title: 'Database URL with a password in code',
     regex: /\bpostgres(?:ql)?:\/\/[^\s:/@'"`]+:[^\s@'"`]+@[^\s/:?'"`]+/g,
     keep: (url) => {
@@ -64,7 +71,7 @@ const PATTERNS = [
     },
   },
   // RSA, EC, OPENSSH, ENCRYPTED and plain PKCS#8 keys, and PGP private key blocks.
-  { id: 'private-key', title: 'Private key in code', regex: /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----/g },
+  { id: 'private-key', severity: 'critical', title: 'Private key in code', regex: /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----/g },
 ];
 
 // Documentation samples (AWS's AKIAIOSFODNN7EXAMPLE, "sk_live_example...") are not real keys.
@@ -108,17 +115,18 @@ export function mask(value) {
 // The findings in one file. Pure function, so it is tested without a network.
 export function secretFindings(path, text) {
   const findings = [];
-  const add = (pattern, title, line, match) =>
-    findings.push({ check_type: 'secrets', severity: 'high', title, details: { file: path, line, pattern, match } });
+  const add = (pattern, severity, title, line, match) =>
+    findings.push({ check_type: 'secrets', severity, title, details: { file: path, line, pattern, match } });
 
+  // A committed .env is high: it often holds keys, but the file alone proves none.
   if (isEnvFile(path.split('/').at(-1))) {
-    add('env-file', 'A .env file is committed to the repo', null, null);
+    add('env-file', 'high', 'A .env file is committed to the repo', null, null);
   }
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
-    for (const { id, title, regex, keep } of PATTERNS) {
+    for (const { id, severity, title, regex, keep } of PATTERNS) {
       for (const [match] of lines[i].matchAll(regex)) {
-        if (!SAMPLE.test(match) && (!keep || keep(match))) add(id, title, i + 1, mask(match));
+        if (!SAMPLE.test(match) && (!keep || keep(match))) add(id, severity, title, i + 1, mask(match));
       }
     }
   }

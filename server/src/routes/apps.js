@@ -6,6 +6,7 @@ import { fetchHeaders, headerFindings, scanError, scanFailureReason } from '../c
 import { repoSecretFindings, secretsFailureReason } from '../checks/secrets.js';
 import { supabaseFailureReason, supabaseFindings, supabaseKeyKind } from '../checks/supabase.js';
 import { pool } from '../db/pool.js';
+import { scanScore } from '../score.js';
 
 // The logged-in user's apps: list, add, remove. Mounted at /api/apps.
 // Every route needs a login, and every query filters by req.userId, so a user can
@@ -261,8 +262,10 @@ appsRouter.post('/:id/scans', scanLimiter, async (req, res) => {
     }
   });
   const error = reasons.length ? reasons.join(' ') : null;
+  // Null whenever a check failed or did not run, which is exactly when there is an error.
+  const score = scanScore(findings, outcome);
 
-  // Save all findings and finish the scan in one statement, so it is all or nothing.
+  // Save all findings, the score, and finish the scan in one statement, so it is all or nothing.
   // "where exists": the user may have removed the app (and with it this scan) mid-check.
   let done;
   try {
@@ -273,10 +276,10 @@ appsRouter.post('/:id/scans', scanLimiter, async (req, res) => {
          from jsonb_to_recordset($4::jsonb) as f(check_type text, severity text, title text, details jsonb)
          where exists (select 1 from scans where id = $1)
        )
-       update scans set status = $2, error = $3, finished_at = now()
+       update scans set status = $2, error = $3, score = $5, finished_at = now()
        where id = $1
-       returning id, status, error, repo_confirmed, started_at, finished_at`,
-      [scanId, error ? 'failed' : 'done', error, JSON.stringify(findings)],
+       returning id, status, error, score, repo_confirmed, started_at, finished_at`,
+      [scanId, error ? 'failed' : 'done', error, JSON.stringify(findings), score],
     ));
   } catch (err) {
     // 23503: the scan was deleted in the same instant (foreign key). Same answer as below.

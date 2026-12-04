@@ -148,9 +148,12 @@ test('an unreachable or private target saves a failed scan with the reason', asy
   assert.equal(body.scan.status, 'failed');
   assert.match(body.scan.error, /private network address/);
   assert.deepEqual(body.findings, []);
+  // Card 6: a failed check means no score, even with no findings (strict: undefined fails too).
+  assert.equal(body.scan.score, null);
 
-  const { rows } = await pool.query('select status, error, finished_at from scans where id = $1', [body.scan.id]);
+  const { rows } = await pool.query('select status, error, score, finished_at from scans where id = $1', [body.scan.id]);
   assert.equal(rows[0].status, 'failed');
+  assert.equal(rows[0].score, null, 'no score stored');
   assert.ok(rows[0].finished_at, 'the scan is finished, not left running');
 });
 

@@ -160,7 +160,8 @@ export function scanFailureReason(err, liveUrl) {
 const HSTS_MIN_SECONDS = 180 * 24 * 60 * 60;
 
 // Turn response headers into findings. Pure function, so it is tested without a network.
-// Severities are a first pass; card 6 (severity rules and the score) may adjust them.
+// Severities were reviewed in card 6 and kept: a missing header weakens the site's defences
+// but opens no data by itself, so none is critical. Points per severity are in score.js.
 export function headerFindings(headers) {
   const findings = [];
   const add = (severity, title, header, value) =>

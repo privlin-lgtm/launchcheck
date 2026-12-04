@@ -5,6 +5,7 @@ import { createGzip } from 'node:zlib';
 import tar from 'tar-stream';
 import {
   mask,
+  PATTERNS,
   repoSecretFindings,
   secretFindings,
   secretsFailureReason,
@@ -12,6 +13,7 @@ import {
   tarballFindings,
 } from '../src/checks/secrets.js';
 import { scanError } from '../src/checks/headers.js';
+import { SEVERITY_POINTS } from '../src/score.js';
 
 // Check 1 (secrets in code): the key patterns, the skip rules, and the tarball reader.
 // No test needs the network: tarballs are built in memory with tar-stream.
@@ -42,14 +44,26 @@ function jwt(payload) {
   return `${part({ alg: 'HS256', typ: 'JWT' })}.${part(payload)}.${'s1g'.repeat(10)}`;
 }
 
-test('each key format is found, with its file, line and a masked value', () => {
+// Card 6 severity rules: keys with a narrower reach stay high, every other key is critical.
+const HIGH = new Set(['google-api-key', 'slack-webhook', 'stripe-webhook-secret']);
+
+test('each key format is found, with its file, line, a masked value and its severity', () => {
   for (const [pattern, key] of Object.entries(FAKE)) {
     const findings = secretFindings('src/config.js', `// settings\nconst key = "${key}";\n`);
     assert.equal(findings.length, 1, pattern);
     assert.deepEqual(findings[0].details, { file: 'src/config.js', line: 2, pattern, match: mask(key) }, pattern);
     assert.equal(findings[0].check_type, 'secrets');
-    assert.equal(findings[0].severity, 'high');
+    assert.equal(findings[0].severity, HIGH.has(pattern) ? 'high' : 'critical', pattern);
   }
+  // Spelled out, as the plan's done-when asks: an AWS key is critical, a Google API key is high.
+  assert.equal(secretFindings('a.js', FAKE['aws-access-key'])[0].severity, 'critical');
+  assert.equal(secretFindings('a.js', FAKE['google-api-key'])[0].severity, 'high');
+});
+
+test('every pattern has a fake key above and a severity the score knows', () => {
+  // A new pattern without a severity would save a NULL severity and lose the whole scan.
+  assert.deepEqual(PATTERNS.map((p) => p.id).sort(), Object.keys(FAKE).sort());
+  for (const { id, severity } of PATTERNS) assert.ok(severity in SEVERITY_POINTS, id);
 });
 
 test('the stored value never keeps more than 4 characters of the key', () => {
@@ -79,6 +93,7 @@ test('a committed .env file is a finding; .env.example and friends are not', () 
   for (const path of ['.env', 'server/.env.local', '.env.production']) {
     const findings = secretFindings(path, 'PORT=3000\n');
     assert.deepEqual(findings.map((f) => f.details.pattern), ['env-file'], path);
+    assert.equal(findings[0].severity, 'high', 'the file alone proves no key');
   }
   for (const path of ['.env.example', 'server/.env.sample', '.env.template', '.env.dist', '.env.defaults', 'docs/env.md']) {
     assert.deepEqual(secretFindings(path, 'PORT=3000\n'), [], path);
@@ -138,6 +153,7 @@ test('more than 50 secrets are cut to 50 plus one line saying how many more', as
   const findings = await tarballFindings(githubTarball([['src/keys.js', many]]));
   assert.equal(findings.length, 51);
   assert.match(findings.at(-1).title, /^10 more possible secrets found/);
+  assert.equal(findings.at(-1).severity, 'high');
 });
 
 test('PGP private key blocks count as private keys', () => {
