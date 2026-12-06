@@ -1,6 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
+import { SettingsService } from '@simplewebauthn/server';
 import { isoCBOR } from '@simplewebauthn/server/helpers';
 import { app } from '../src/app.js';
 import { pool } from '../src/db/pool.js';
@@ -342,6 +343,13 @@ test('a software passkey is added, then logs in with the same session as the pas
   const list = await (await call('GET', PK, { cookie: alice.token })).json();
   assert.equal(list.passkeys.length, 1);
   assert.ok(list.passkeys[0].last_used_at);
+});
+
+// With a trusted root set, the library fetches URLs named in certificates the caller sends.
+test('no attestation roots are trusted, so adding a passkey never fetches a URL the caller chose', () => {
+  for (const identifier of ['android-key', 'android-safetynet', 'apple', 'fido-u2f', 'packed', 'tpm']) {
+    assert.equal(SettingsService.getRootCertificates({ identifier }).length, 0, identifier);
+  }
 });
 
 test('relying-party settings: only a bare RP ID and an exact origin on that host are accepted', () => {

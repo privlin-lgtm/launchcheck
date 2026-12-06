@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  SettingsService,
   generateAuthenticationOptions,
   generateRegistrationOptions,
   verifyAuthenticationResponse,
@@ -48,6 +49,13 @@ if (rpProblem) {
     `${rpProblem} Locally: add WEBAUTHN_RP_ID=localhost and WEBAUTHN_ORIGIN=http://localhost:5174 ` +
       'to server/.env. On Render: check the service Environment (render.yaml sets both).',
   );
+}
+
+// We ask for no attestation (below), so trust no attestation roots. The library ships roots for
+// these three formats, and with a root set it fetches the URLs named in the certificates a caller
+// sends: any signed-up user could point our server at an address of their choice (SSRF).
+for (const identifier of ['android-key', 'android-safetynet', 'apple']) {
+  SettingsService.setRootCertificates({ identifier, certificates: [] });
 }
 
 // The challenge cookie holds only the id of a passkey_challenges row (a random uuid). It is
