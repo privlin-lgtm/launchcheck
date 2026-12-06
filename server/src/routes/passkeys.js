@@ -52,8 +52,8 @@ if (rpProblem) {
 }
 
 // We ask for no attestation (below), so trust no attestation roots. The library ships roots for
-// these three formats, and with a root set it fetches the URLs named in the certificates a caller
-// sends: any signed-up user could point our server at an address of their choice (SSRF).
+// these three formats. When a caller's certificates chain to one, it fetches the revocation URL
+// they name, without checking that each signer is a CA, so a caller can choose that URL (SSRF).
 for (const identifier of ['android-key', 'android-safetynet', 'apple']) {
   SettingsService.setRootCertificates({ identifier, certificates: [] });
 }

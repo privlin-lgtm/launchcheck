@@ -345,8 +345,8 @@ test('a software passkey is added, then logs in with the same session as the pas
   assert.ok(list.passkeys[0].last_used_at);
 });
 
-// With a trusted root set, the library fetches URLs named in certificates the caller sends.
-test('no attestation roots are trusted, so adding a passkey never fetches a URL the caller chose', () => {
+// With a trusted root set, the library fetches URLs named in certificates that chain to it.
+test('passkeys trust no attestation roots', () => {
   for (const identifier of ['android-key', 'android-safetynet', 'apple', 'fido-u2f', 'packed', 'tpm']) {
     assert.equal(SettingsService.getRootCertificates({ identifier }).length, 0, identifier);
   }
