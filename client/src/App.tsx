@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Apps } from './components/Apps'
 import { AuthForm } from './components/AuthForm'
+import { Passkeys } from './components/Passkeys'
 import { useAppDispatch, useAppSelector } from './store'
 import { fetchMe, logout } from './store/authSlice'
 
@@ -66,6 +67,7 @@ function App() {
           <button type="button" onClick={onLogout}>
             Log out
           </button>
+          <Passkeys />
         </section>
       )}
       {/* key: a different user gets a fresh component, so their own list loads. */}

@@ -1,8 +1,13 @@
 import { useState, type FormEvent } from 'react'
+import { browserSupportsWebAuthn } from '@simplewebauthn/browser'
 import { useAppDispatch } from '../store'
-import { login, signup } from '../store/authSlice'
+import { login, passkeyLogin, signup } from '../store/authSlice'
+
+// Checked once: whether the browser can use passkeys does not change while the page is open.
+const passkeysSupported = browserSupportsWebAuthn()
 
 // One form for both log-in and sign-up; a button switches between them.
+// In log-in mode a second button logs in with a passkey instead (no email or password).
 // On success the Redux user is set and App swaps this form for the logged-in view.
 export function AuthForm() {
   const dispatch = useAppDispatch()
@@ -11,23 +16,28 @@ export function AuthForm() {
   const [busy, setBusy] = useState(false)
   const isSignup = mode === 'signup'
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    // Ignore repeat submits while one is running. The button uses aria-disabled rather
-    // than disabled, so keyboard focus stays on it.
+  // Run one log-in or sign-up request and show its error, if any.
+  async function attempt(request: () => Promise<unknown>) {
+    // Ignore repeat clicks while one is running. The buttons use aria-disabled rather
+    // than disabled, so keyboard focus stays on them.
     if (busy) return
-    const form = new FormData(event.currentTarget)
-    const creds = { email: String(form.get('email')), password: String(form.get('password')) }
     setBusy(true)
     setError(null)
     try {
-      // unwrap() turns a rejected thunk into a thrown error carrying the server's message.
-      await dispatch(isSignup ? signup(creds) : login(creds)).unwrap()
+      await request()
     } catch (err) {
       setError((err as { message?: string }).message ?? 'Something went wrong. Try again.')
     } finally {
       setBusy(false)
     }
+  }
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const creds = { email: String(form.get('email')), password: String(form.get('password')) }
+    // unwrap() turns a rejected thunk into a thrown error carrying the server's message.
+    attempt(() => dispatch(isSignup ? signup(creds) : login(creds)).unwrap())
   }
 
   return (
@@ -72,6 +82,18 @@ export function AuthForm() {
         <button type="submit" aria-disabled={busy}>
           {busy ? 'Please wait…' : isSignup ? 'Sign up' : 'Log in'}
         </button>
+        {/* Log-in only: a passkey is added to an existing account, never used to sign up.
+            type="button", so it never submits the form or asks for the empty fields. */}
+        {!isSignup && passkeysSupported && (
+          <button
+            type="button"
+            className="secondary"
+            aria-disabled={busy}
+            onClick={() => attempt(() => dispatch(passkeyLogin()).unwrap())}
+          >
+            Log in with a passkey
+          </button>
+        )}
       </form>
       <button
         type="button"

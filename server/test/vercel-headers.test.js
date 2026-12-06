@@ -18,6 +18,8 @@ import { headerFindings } from '../src/checks/headers.js';
 // - X-Frame-Options DENY: the same framing rule for browsers that ignore frame-ancestors.
 // - Referrer-Policy strict-origin-when-cross-origin: other sites see only our origin.
 // - Permissions-Policy: the app needs no camera, microphone, location, payment or USB.
+//   It must not list publickey-credentials-create or -get: their default is 'self', which
+//   passkeys need, and an empty list "=()" would switch passkey sign-in off.
 // Strict-Transport-Security is not set here: Vercel already sends a two-year HSTS header.
 const vercel = JSON.parse(readFileSync(new URL('../../client/vercel.json', import.meta.url), 'utf8'));
 
@@ -56,6 +58,11 @@ test('the CSP allows only what the app loads, and no inline scripts', () => {
   for (const [name, sources] of Object.entries(csp)) {
     assert.ok(!sources.includes("'unsafe-inline'") && !sources.includes("'unsafe-eval'"), `${name} has no unsafe source`);
   }
+});
+
+test('Permissions-Policy leaves passkeys on', () => {
+  const policy = siteHeaders()['permissions-policy'];
+  assert.doesNotMatch(policy, /publickey-credentials-(create|get)\s*=\s*\(\s*\)/);
 });
 
 test('the /api rewrite to the Render API is still there', () => {

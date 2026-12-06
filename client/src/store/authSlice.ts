@@ -1,4 +1,5 @@
 import { createAsyncThunk, createSlice, isAnyOf } from '@reduxjs/toolkit'
+import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
 import { api } from './api'
 
 // The logged-in user as the API returns it. The JWT itself stays in an
@@ -42,6 +43,40 @@ export const login = createAsyncThunk('auth/login', async (creds: Credentials) =
   return user
 })
 
+// Browsers never tell a page which passkeys a device holds, so this browser keeps its own note
+// when one is added or used here. Passkeys.tsx hides its Add button while a noted one is listed.
+// 'platform' = the passkey is on this device, not on a USB key or a phone.
+// Only the public credential ID is kept. If storage is blocked, the Add button just stays.
+const passkeyNote = (id: string) => `passkey-here:${id}`
+export function notePasskeyHere(response: { id: string; authenticatorAttachment?: string }) {
+  if (response.authenticatorAttachment !== 'platform') return
+  try {
+    localStorage.setItem(passkeyNote(response.id), '1')
+  } catch {
+    // Storage blocked: a log-in or add that worked must not fail over this.
+  }
+}
+export function isPasskeyHere(id: string) {
+  try {
+    return localStorage.getItem(passkeyNote(id)) !== null
+  } catch {
+    return false
+  }
+}
+
+// Log in with a passkey, no email or password: the server sends a challenge, the browser asks
+// the user to pick a passkey and signs it, and the server checks the signature and sets the
+// same login cookie as the password log-in. A cancelled browser prompt rejects with its reason.
+export const passkeyLogin = createAsyncThunk('auth/passkeyLogin', async () => {
+  const optionsJSON = await api<PublicKeyCredentialRequestOptionsJSON>('/api/auth/passkey/login/options', {
+    method: 'POST',
+  })
+  const response = await startAuthentication({ optionsJSON })
+  const { user } = await api<{ user: User }>('/api/auth/passkey/login/verify', { body: response })
+  notePasskeyHere(response)
+  return user
+})
+
 // The server clears the cookie; JavaScript cannot, because it is httpOnly.
 export const logout = createAsyncThunk('auth/logout', async () => {
   await api<void>('/api/auth/logout', { method: 'POST' })
@@ -67,7 +102,7 @@ const authSlice = createSlice({
       .addCase(logout.fulfilled, (state) => {
         state.user = null
       })
-      .addMatcher(isAnyOf(signup.fulfilled, login.fulfilled), (state, action) => {
+      .addMatcher(isAnyOf(signup.fulfilled, login.fulfilled, passkeyLogin.fulfilled), (state, action) => {
         state.user = action.payload
       })
   },
