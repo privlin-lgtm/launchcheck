@@ -43,6 +43,27 @@ export const login = createAsyncThunk('auth/login', async (creds: Credentials) =
   return user
 })
 
+// Browsers never tell a page which passkeys a device holds, so this browser keeps its own note
+// when one is added or used here. Passkeys.tsx hides its Add button while a noted one is listed.
+// 'platform' = the passkey is on this device, not on a USB key or a phone.
+// Only the public credential ID is kept. If storage is blocked, the Add button just stays.
+const passkeyNote = (id: string) => `passkey-here:${id}`
+export function notePasskeyHere(response: { id: string; authenticatorAttachment?: string }) {
+  if (response.authenticatorAttachment !== 'platform') return
+  try {
+    localStorage.setItem(passkeyNote(response.id), '1')
+  } catch {
+    // Storage blocked: a log-in or add that worked must not fail over this.
+  }
+}
+export function isPasskeyHere(id: string) {
+  try {
+    return localStorage.getItem(passkeyNote(id)) !== null
+  } catch {
+    return false
+  }
+}
+
 // Log in with a passkey, no email or password: the server sends a challenge, the browser asks
 // the user to pick a passkey and signs it, and the server checks the signature and sets the
 // same login cookie as the password log-in. A cancelled browser prompt rejects with its reason.
@@ -52,6 +73,7 @@ export const passkeyLogin = createAsyncThunk('auth/passkeyLogin', async () => {
   })
   const response = await startAuthentication({ optionsJSON })
   const { user } = await api<{ user: User }>('/api/auth/passkey/login/verify', { body: response })
+  notePasskeyHere(response)
   return user
 })
 

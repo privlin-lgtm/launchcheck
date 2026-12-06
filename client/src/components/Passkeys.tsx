@@ -5,6 +5,7 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
 } from '@simplewebauthn/browser'
 import { api } from '../store/api'
+import { isPasskeyHere, notePasskeyHere } from '../store/authSlice'
 
 // One passkey as GET /api/auth/passkey returns it (dates are ISO strings).
 type Passkey = { id: string; created_at: string; last_used_at: string | null }
@@ -67,6 +68,7 @@ export function Passkeys() {
       const { passkey } = await api<{ passkey: Passkey }>('/api/auth/passkey/register/verify', {
         body: response,
       })
+      notePasskeyHere(response)
       setPasskeys((list) => [...(list ?? []), passkey])
     })
 
@@ -112,11 +114,17 @@ export function Passkeys() {
           {error}
         </p>
       )}
-      {passkeysSupported && (
-        <button type="button" aria-disabled={busy} onClick={onAdd}>
-          Add a passkey
-        </button>
-      )}
+      {/* One passkey per device is enough, so Add hides where there is one. It waits for the
+          list, or it would flash first. Removing that passkey brings it back. */}
+      {passkeysSupported &&
+        passkeys &&
+        (passkeys.some((p) => isPasskeyHere(p.id)) ? (
+          <p className="hint">This device has a passkey.</p>
+        ) : (
+          <button type="button" aria-disabled={busy} onClick={onAdd}>
+            Add a passkey
+          </button>
+        ))}
     </div>
   )
 }
