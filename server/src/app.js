@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import { pool } from './db/pool.js';
 import { appsRouter } from './routes/apps.js';
 import { authRouter } from './routes/auth.js';
+import { passkeyRouter } from './routes/passkeys.js';
 
 // Builds the Express app. index.js starts it; tests start it on a random port.
 export const app = express();
@@ -30,6 +31,9 @@ app.use(cookieParser());
 
 // Sign up, log in, log out, who am I.
 app.use('/api/auth', authRouter);
+
+// Passkeys: add, list, remove, and log in with one (same session as the password log-in).
+app.use('/api/auth/passkey', passkeyRouter);
 
 // The logged-in user's apps. Every route there needs a login.
 app.use('/api/apps', appsRouter);

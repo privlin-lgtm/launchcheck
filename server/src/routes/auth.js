@@ -58,7 +58,8 @@ export function visitorIp(req) {
 // ipKeyGenerator groups IPv6 addresses by /56, so one visitor can't rotate through their range.
 // shortcut: counts are kept in memory, so they reset on restart and are not shared
 // between instances. Fine for one free Render instance; move to Postgres or Redis to scale out.
-const ipLimiter = rateLimit({
+// Exported so the passkey log-in (routes/passkeys.js) shares this same count.
+export const ipLimiter = rateLimit({
   windowMs: FIFTEEN_MINUTES,
   limit: 20,
   standardHeaders: 'draft-8',
@@ -102,7 +103,8 @@ function readCredentials(body) {
 }
 
 // Log the user in: put a fresh token in the cookie and return the public user fields.
-function startSession(res, user, status) {
+// The passkey log-in calls this too, so both ways in end in exactly the same session.
+export function startSession(res, user, status) {
   res.cookie(COOKIE_NAME, signToken(user.id), cookieOptions);
   res.status(status).json({ user: { id: user.id, email: user.email } });
 }

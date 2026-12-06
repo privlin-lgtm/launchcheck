@@ -27,3 +27,11 @@ services:
       # Changing it logs everyone out.
       - key: JWT_SECRET
         generateValue: true
+      # Passkeys belong to the site people see (the Vercel address), not to this Render host:
+      # the browser talks to Vercel, and Vercel's rewrite forwards /api here. Not secrets.
+      # The server refuses to start without them. Changing the RP ID makes every saved passkey
+      # stop working (users fall back to email and password).
+      - key: WEBAUTHN_RP_ID
+        value: launchcheck-kappa.vercel.app
+      - key: WEBAUTHN_ORIGIN
+        value: https://launchcheck-kappa.vercel.app
