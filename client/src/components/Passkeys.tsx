@@ -77,7 +77,7 @@ export function Passkeys() {
       // The passkey also stays on the device until the user deletes it there, so say so.
       if (
         !window.confirm(
-          'Remove this passkey? It will stop working here, but stays on your device until you delete it there. ' +
+          'Remove this passkey? It will stop working on LaunchCheck, but stays on your device until you delete it there. ' +
             'You can still log in with your email and password.',
         )
       )
@@ -98,7 +98,10 @@ export function Passkeys() {
         <ul className="apps">
           {passkeys.map((p) => (
             <li key={p.id}>
-              <span>Added {date(p.created_at)}</span>
+              <span>
+                Added {date(p.created_at)}
+                {isPasskeyHere(p.id) && ' (this device)'}
+              </span>
               <span className="hint">
                 {p.last_used_at ? `Last used ${dateTime(p.last_used_at)}` : 'Not used yet'}
               </span>
