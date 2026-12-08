@@ -24,12 +24,14 @@ type CheckOutcome = 'done' | 'failed' | 'not_run' | 'skipped'
 type ScanResult = {
   // score: 0 to 100, or null when a check failed or did not run (see server/src/score.js).
   // Optional: an API from before card 6 sends none.
-  scan: { status: 'done' | 'failed'; error: string | null; score?: number | null }
+  scan: { id: string; status: 'done' | 'failed'; error: string | null; score?: number | null }
   checks: { headers: CheckOutcome; secrets: CheckOutcome; supabase: CheckOutcome }
   findings: Finding[]
 }
+// The AI summary of a scan: being written, the summary, or null when there is none.
+type Summary = 'writing' | { text: string; steps: string[] } | null
 // Per app: still running, the result, or why the request itself failed.
-type ScanState = { running: true } | { result: ScanResult } | { error: string }
+type ScanState = { running: true } | { result: ScanResult; summary: Summary } | { error: string }
 
 // The logged-in user's apps: the "add an app" form and the list.
 // App renders this only when someone is logged in.
@@ -81,15 +83,31 @@ export function Apps() {
   async function onScan(id: string) {
     if (scans[id] && 'running' in scans[id]) return
     setScans((s) => ({ ...s, [id]: { running: true } }))
+    let result: ScanResult
     try {
-      const result = await api<ScanResult>(`/api/apps/${id}/scans`, {
+      result = await api<ScanResult>(`/api/apps/${id}/scans`, {
         method: 'POST',
         body: { confirm_repo: confirmed[id] === true },
       })
-      setScans((s) => ({ ...s, [id]: { result } }))
     } catch (err) {
       setScans((s) => ({ ...s, [id]: { error: (err as Error).message } }))
+      return
     }
+    // Show the score and the findings now; the AI summary is a separate request and can take a while.
+    setScans((s) => ({ ...s, [id]: { result, summary: 'writing' } }))
+    let summary: Summary = null
+    try {
+      const path = `/api/apps/${id}/scans/${result.scan.id}/summary`
+      summary = (await api<{ summary: Summary }>(path, { method: 'POST' })).summary
+    } catch (err) {
+      // The scan is complete without it, so the page only says the summary is missing.
+      console.error('AI summary:', err)
+    }
+    setScans((s) => {
+      const now = s[id]
+      // Drop it if a newer scan of this app has started since.
+      return now && 'result' in now && now.result === result ? { ...s, [id]: { result, summary } } : s
+    })
   }
 
   async function onRemove(id: string, liveUrl: string) {
@@ -250,7 +268,8 @@ export function Apps() {
 }
 
 // The result of one scan under its app: the score (or why there is none), why a check failed
-// or did not run (if any), an "all good" line for each check that ran clean, then the findings.
+// or did not run (if any), an "all good" line for each check that ran clean, the findings, and
+// last the AI summary of it all.
 // A failed check never hides the other check's findings.
 function ScanOutcome({ state }: { state?: ScanState }) {
   if (!state || 'running' in state) return null
@@ -262,6 +281,8 @@ function ScanOutcome({ state }: { state?: ScanState }) {
     )
   }
   const { scan, checks, findings } = state.result
+  // typeof, not !== null: an API from before card 6 sends no score at all.
+  const hasScore = typeof scan.score === 'number'
   // "All good" only for a check that actually ran and found nothing.
   const clean = (check: Finding['check_type']) =>
     checks[check] === 'done' && !findings.some((f) => f.check_type === check)
@@ -271,8 +292,7 @@ function ScanOutcome({ state }: { state?: ScanState }) {
   )
   return (
     <>
-      {/* typeof, not !== null: an API from before card 6 sends no score at all. */}
-      {typeof scan.score === 'number' && <p className="score">Score: {scan.score} / 100</p>}
+      {hasScore && <p className="score">Score: {scan.score} / 100</p>}
       {incomplete.length > 0 && (
         <p className="score">
           No score: the {new Intl.ListFormat('en').format(incomplete)} {incomplete.length === 1 ? 'check' : 'checks'}{' '}
@@ -310,6 +330,40 @@ function ScanOutcome({ state }: { state?: ScanState }) {
           ))}
         </ul>
       )}
+      <AiSummary summary={state.summary} hasScore={hasScore} hasFindings={findings.length > 0} />
     </>
+  )
+}
+
+// The AI summary of one scan, always as plain text: no HTML and no links, whatever the AI wrote.
+// Without one, say so; a scan that has a score is complete without it, and the page says that too.
+function AiSummary(props: { summary: Summary; hasScore: boolean; hasFindings: boolean }) {
+  const { summary, hasScore, hasFindings } = props
+  if (summary === 'writing') return <p className="hint">Writing the AI summary…</p>
+  if (!summary) {
+    return (
+      <p className="hint">
+        The AI summary isn't available right now.
+        {hasScore && ' The findings and the score above are complete without it.'}
+      </p>
+    )
+  }
+  return (
+    <div className="ai-summary">
+      <p className="hint">
+        AI summary.{' '}
+        {hasFindings
+          ? 'The checks found these problems; this only explains them.'
+          : 'It only explains what the checks found.'}
+      </p>
+      <p>{summary.text}</p>
+      {summary.steps.length > 0 && (
+        <ol>
+          {summary.steps.map((step, i) => (
+            <li key={`${i}-${step}`}>{step}</li>
+          ))}
+        </ol>
+      )}
+    </div>
   )
 }
