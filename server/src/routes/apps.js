@@ -7,6 +7,7 @@ import { repoSecretFindings, secretsFailureReason } from '../checks/secrets.js';
 import { supabaseFailureReason, supabaseFindings, supabaseKeyKind } from '../checks/supabase.js';
 import { pool } from '../db/pool.js';
 import { scanScore } from '../score.js';
+import { ai, writeSummary } from '../summary.js';
 
 // The logged-in user's apps: list, add, remove. Mounted at /api/apps.
 // Every route needs a login, and every query filters by req.userId, so a user can
@@ -108,6 +109,10 @@ function cleanSupabase(body) {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 appsRouter.param('id', (req, res, next, id) => {
   if (!UUID.test(id)) return res.status(404).json({ error: 'App not found' });
+  next();
+});
+appsRouter.param('scanId', (req, res, next, id) => {
+  if (!UUID.test(id)) return res.status(404).json({ error: 'Scan not found' });
   next();
 });
 
@@ -265,7 +270,8 @@ appsRouter.post('/:id/scans', scanLimiter, async (req, res) => {
   // Null whenever a check failed or did not run, which is exactly when there is an error.
   const score = scanScore(findings, outcome);
 
-  // Save all findings, the score, and finish the scan in one statement, so it is all or nothing.
+  // Save all findings, the score and each check's outcome, and finish the scan, in one statement,
+  // so it is all or nothing.
   // "where exists": the user may have removed the app (and with it this scan) mid-check.
   let done;
   try {
@@ -276,10 +282,10 @@ appsRouter.post('/:id/scans', scanLimiter, async (req, res) => {
          from jsonb_to_recordset($4::jsonb) as f(check_type text, severity text, title text, details jsonb)
          where exists (select 1 from scans where id = $1)
        )
-       update scans set status = $2, error = $3, score = $5, finished_at = now()
+       update scans set status = $2, error = $3, score = $5, checks = $6, finished_at = now()
        where id = $1
        returning id, status, error, score, repo_confirmed, started_at, finished_at`,
-      [scanId, error ? 'failed' : 'done', error, JSON.stringify(findings), score],
+      [scanId, error ? 'failed' : 'done', error, JSON.stringify(findings), score, JSON.stringify(outcome)],
     ));
   } catch (err) {
     // 23503: the scan was deleted in the same instant (foreign key). Same answer as below.
@@ -294,4 +300,48 @@ appsRouter.post('/:id/scans', scanLimiter, async (req, res) => {
   // shortcut: a server restart during the check still leaves the scan 'running'.
   // The report page (card 8) should treat old 'running' scans as interrupted.
   res.status(201).json({ scan: done[0], checks: outcome, findings });
+});
+
+// POST /api/apps/:id/scans/:scanId/summary  ->  200 { summary }: { text, steps }, or null when
+// there is none (no API key, the call failed, or another request is writing it right now).
+// The page calls it after the scan has returned, so a scan never waits on the AI. It only ever
+// writes the scan's three AI columns, so it cannot change the score or the findings.
+// Someone else's scan gets the same 404 as a missing one, so ids cannot be probed.
+// No rate limit of its own: at most one AI call per scan, and scans are limited above.
+appsRouter.post('/:id/scans/:scanId/summary', async (req, res) => {
+  const { rows: scans } = await pool.query(
+    `select s.id, s.status, s.score, s.checks, s.ai_summary, s.ai_steps
+     from scans s join apps a on a.id = s.app_id
+     where s.id = $1 and a.id = $2 and a.user_id = $3`,
+    [req.params.scanId, req.params.id, req.userId],
+  );
+  const scan = scans[0];
+  if (!scan) return res.status(404).json({ error: 'Scan not found' });
+  if (scan.ai_summary) return res.json({ summary: { text: scan.ai_summary, steps: scan.ai_steps } });
+  // Checked before the claim below, so none of these uses up the scan's one call. No checks means
+  // a scan from before card 7, or one whose results could not be saved: with no outcomes and no
+  // findings, the AI could call it clean.
+  if (!ai.client || scan.status === 'running' || !scan.checks) return res.json({ summary: null });
+  const { rows: findings } = await pool.query(
+    'select check_type, severity, title, details from findings where scan_id = $1',
+    [scan.id],
+  );
+
+  // Claim the scan: of any number of requests at once, Postgres lets exactly one update the row.
+  // Everyone else stops here, and so does any later try after a failed call.
+  const { rowCount: claimed } = await pool.query(
+    'update scans set ai_summary_started_at = now() where id = $1 and ai_summary_started_at is null',
+    [scan.id],
+  );
+  if (!claimed) return res.json({ summary: null });
+
+  const summary = await writeSummary(scan, findings);
+  if (summary) {
+    await pool.query('update scans set ai_summary = $2, ai_steps = $3 where id = $1', [
+      scan.id,
+      summary.text,
+      summary.steps,
+    ]);
+  }
+  res.json({ summary });
 });

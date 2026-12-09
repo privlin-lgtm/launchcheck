@@ -27,6 +27,11 @@ services:
       # Changing it logs everyone out.
       - key: JWT_SECRET
         generateValue: true
+      # Pays for the AI summaries. Without it the API still runs and the page shows its fallback text.
+      # Render only asks for sync: false values when a Blueprint is first created, so on the existing
+      # service add this one by hand: the service's Environment page.
+      - key: ANTHROPIC_API_KEY
+        sync: false
       # Passkeys belong to the site people see (the Vercel address), not to this Render host:
       # the browser talks to Vercel, and Vercel's rewrite forwards /api here. Not secrets.
       # The server refuses to start without them. Changing the RP ID makes every saved passkey
