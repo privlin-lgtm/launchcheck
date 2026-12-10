@@ -88,6 +88,17 @@ export function Apps() {
   // Per app: whether "I confirm this app is mine" is ticked. The secrets and Supabase checks
   // only run when it is; the server stores the choice with the scan and refuses them without it.
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({})
+  // Per app: the severities and checks its report filter hides. No entry means nothing hidden.
+  // Kept while the page is open, also when another of the app's scans is opened; a reload clears it.
+  const [hidden, setHidden] = useState<Record<string, string[]>>({})
+
+  // Hide or show one severity or check in an app's report.
+  function toggleHidden(id: string, value: string) {
+    setHidden((h) => {
+      const now = h[id] ?? []
+      return { ...h, [id]: now.includes(value) ? now.filter((v) => v !== value) : [...now, value] }
+    })
+  }
 
   // Load the list when this view appears (after log-in or on page load).
   useEffect(() => {
@@ -375,7 +386,11 @@ export function Apps() {
                     onOpen={(scanId) => onOpen(app.id, scanId)}
                   />
                 )}
-                <ScanOutcome state={scans[app.id]} />
+                <ScanOutcome
+                  state={scans[app.id]}
+                  hidden={hidden[app.id] ?? []}
+                  onToggle={(value) => toggleHidden(app.id, value)}
+                />
               </li>
             ))}
           </ul>
@@ -449,7 +464,10 @@ function noScoreReason(scan: ScanResult['scan'], incomplete: CheckName[]) {
 // When it ran, the score (or why there is none), why a check failed or did not run (if any), then
 // each check with its result and its findings, and last the AI summary of it all.
 // A failed check never hides another check's findings.
-function ScanOutcome({ state }: { state?: ScanState }) {
+// The filter (hidden severities and checks) narrows only the findings shown; the score, the error
+// line and the AI summary always cover every finding.
+function ScanOutcome(props: { state?: ScanState; hidden: string[]; onToggle: (value: string) => void }) {
+  const { state, onToggle } = props
   if (!state || 'running' in state) return null
   if ('opening' in state) return <p className="hint">Opening the report…</p>
   if ('error' in state) {
@@ -464,6 +482,9 @@ function ScanOutcome({ state }: { state?: ScanState }) {
   const hasScore = typeof scan.score === 'number'
   // The checks that kept this scan from a score; the reason for each is in scan.error below.
   const incomplete = CHECKS.filter((check) => checks?.[check] === 'failed' || checks?.[check] === 'not_run')
+  // The filter applies only where its buttons show: a report with no findings shows every check,
+  // even if the app's filter hides some (set on another of its scans).
+  const hidden = findings.length > 0 ? props.hidden : []
   return (
     <>
       <p className="hint">Scan of {when(scan.started_at)}</p>
@@ -473,12 +494,17 @@ function ScanOutcome({ state }: { state?: ScanState }) {
           {scan.error}
         </p>
       )}
-      {CHECKS.map((check) => (
+      {findings.length > 0 && <ReportFilters hidden={hidden} onToggle={onToggle} />}
+      {findings.length > 0 && hidden.length > 0 && (
+        <p className="hint">Filtered: the score and the AI summary still cover every finding.</p>
+      )}
+      {CHECKS.filter((check) => !hidden.includes(check)).map((check) => (
         <CheckResult
           key={check}
           check={check}
           outcome={checks?.[check]}
           findings={findings.filter((f) => f.check_type === check)}
+          hidden={hidden}
         />
       ))}
       {/* Only with findings: a scan whose results could not be saved also has no checks, and no findings. */}
@@ -494,11 +520,16 @@ function ScanOutcome({ state }: { state?: ScanState }) {
 
 // One check in a report: its name, how it ended, and its findings, most serious first.
 // A check with no result (a scan from before card 7) and no findings is left out.
-function CheckResult(props: { check: CheckName; outcome?: CheckOutcome; findings: Finding[] }) {
-  const { check, outcome, findings } = props
+// Findings of a hidden severity are not listed; every line about how the check ended uses all of them,
+// so a filter never turns a check with findings into "all good".
+function CheckResult(props: { check: CheckName; outcome?: CheckOutcome; findings: Finding[]; hidden: string[] }) {
+  const { check, outcome, findings, hidden } = props
   if (!outcome && findings.length === 0) return null
   // sort is stable, so findings of the same severity keep the order they came in.
-  const sorted = [...findings].sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
+  const sorted = findings
+    .filter((f) => !hidden.includes(f.severity))
+    .sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
+  const hiddenCount = findings.length - sorted.length
   return (
     <div>
       <h3>{CHECK_NAMES[check]}</h3>
@@ -511,6 +542,11 @@ function CheckResult(props: { check: CheckName; outcome?: CheckOutcome; findings
       )}
       {outcome === 'not_run' && <p className="hint">Not run; the reason is above.</p>}
       {outcome === 'skipped' && <p className="hint">Skipped: no project added.</p>}
+      {hiddenCount > 0 && (
+        <p className="hint">
+          {hiddenCount} {hiddenCount === 1 ? 'finding' : 'findings'} hidden by the filter.
+        </p>
+      )}
       {sorted.length > 0 && (
         <ul className="findings">
           {sorted.map((f, i) => (
@@ -529,6 +565,30 @@ function CheckResult(props: { check: CheckName; outcome?: CheckOutcome; findings
           ))}
         </ul>
       )}
+    </div>
+  )
+}
+
+// The report filter: one toggle button per severity and per check, pressed while its findings show.
+// All pressed at first; clicking one hides those findings, clicking again shows them.
+function ReportFilters(props: { hidden: string[]; onToggle: (value: string) => void }) {
+  const { hidden, onToggle } = props
+  const toggle = (value: string, label: string) => (
+    <button
+      key={value}
+      type="button"
+      className="toggle"
+      aria-pressed={!hidden.includes(value)}
+      onClick={() => onToggle(value)}
+    >
+      {label}
+    </button>
+  )
+  return (
+    <div className="row filters" role="group" aria-label="Show findings">
+      <span className="hint">Show:</span>
+      {SEVERITY_ORDER.map((severity) => toggle(severity, severity[0].toUpperCase() + severity.slice(1)))}
+      {CHECKS.map((check) => toggle(check, CHECK_NAMES[check]))}
     </div>
   )
 }

@@ -228,6 +228,24 @@ button.secondary {
   text-decoration: none;
 }
 
+/* Report filter (card 8b): small toggle buttons, filled while their findings show, outline when hidden. */
+.filters {
+  align-items: center;
+  margin-top: 8px;
+}
+button.toggle {
+  padding: 2px 10px;
+  font-size: 13px;
+  background: none;
+  color: inherit;
+  border: 1px solid #8c959f;
+}
+button.toggle[aria-pressed='true'] {
+  background: #0969da;
+  border-color: #0969da;
+  color: #ffffff;
+}
+
 /* The scan score (card 6): the first line of a scan result. */
 .score {
   font-weight: 600;
