@@ -495,7 +495,7 @@ function ScanOutcome(props: { state?: ScanState; hidden: string[]; onToggle: (va
         </p>
       )}
       {findings.length > 0 && <ReportFilters hidden={hidden} onToggle={onToggle} />}
-      {findings.length > 0 && hidden.length > 0 && (
+      {hidden.length > 0 && (
         <p className="hint">Filtered: the score and the AI summary still cover every finding.</p>
       )}
       {CHECKS.filter((check) => !hidden.includes(check)).map((check) => (
