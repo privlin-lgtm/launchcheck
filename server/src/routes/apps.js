@@ -18,6 +18,11 @@ appsRouter.use(requireAuth);
 // Cap per account, so one account cannot fill the database or queue endless scans.
 const MAX_APPS = 20;
 
+// How many past scans the history list shows per app (card 8).
+// shortcut: older scans stay saved and still open by id, but the list stops here.
+// Add "load more" if anyone needs them.
+const MAX_HISTORY = 20;
+
 // The columns the client may see. Never select * here: a new column must be added to this
 // list on purpose, not leak by default. The Supabase key is left out: the browser never
 // needs it back.
@@ -298,7 +303,7 @@ appsRouter.post('/:id/scans', scanLimiter, async (req, res) => {
   }
   if (!done[0]) return res.status(404).json({ error: 'App not found' });
   // shortcut: a server restart during the check still leaves the scan 'running'.
-  // The report page (card 8) should treat old 'running' scans as interrupted.
+  // The report routes below show such a scan as 'interrupted' (see SCAN_STATUS).
   res.status(201).json({ scan: done[0], checks: outcome, findings });
 });
 
@@ -344,4 +349,58 @@ appsRouter.post('/:id/scans/:scanId/summary', async (req, res) => {
     ]);
   }
   res.json({ summary });
+});
+
+// The report (card 8): the two routes below reopen saved scans. Both only read.
+
+// A scan's status as the report shows it. A scan still 'running' 5 minutes after it started was
+// cut off by a server restart: each check stops at 15 seconds and they run side by side, so a live
+// scan never gets near 5 minutes. Worked out when read, with Postgres's clock, so the list and the
+// report always agree; the row itself is never changed.
+const SCAN_STATUS = `case when s.status = 'running' and s.started_at < now() - interval '5 minutes'
+       then 'interrupted' else s.status end as status`;
+
+// GET /api/apps/:id/scans  ->  200 { scans }: the app's last MAX_HISTORY scans, newest first, each
+// { id, status, score, started_at, finished_at }. No findings: the report route has those.
+// Someone else's app gets the same 404 as a missing one, so ids cannot be probed.
+appsRouter.get('/:id/scans', async (req, res) => {
+  // Checked first, so another user's app is a 404, not an empty list.
+  const { rowCount } = await pool.query('select 1 from apps where id = $1 and user_id = $2', [
+    req.params.id,
+    req.userId,
+  ]);
+  if (!rowCount) return res.status(404).json({ error: 'App not found' });
+  const { rows } = await pool.query(
+    `select s.id, ${SCAN_STATUS}, s.score, s.started_at, s.finished_at
+     from scans s join apps a on a.id = s.app_id
+     where a.id = $1 and a.user_id = $2
+     order by s.started_at desc
+     limit $3`,
+    [req.params.id, req.userId, MAX_HISTORY],
+  );
+  res.json({ scans: rows });
+});
+
+// GET /api/apps/:id/scans/:scanId  ->  200 { scan, checks, findings, summary }: one saved scan in the
+// shape POST /:id/scans returns, plus its stored AI summary ({ text, steps }, or null when there is
+// none). It never calls the AI: when summary is null, the page asks the summary route above, which
+// keeps the one-call-per-scan rule. checks is null on scans from before card 7.
+// Someone else's scan, or a scan id under another app, gets the same 404 as a missing one.
+appsRouter.get('/:id/scans/:scanId', async (req, res) => {
+  // One query: the findings come from a subquery on the scan row that already passed the user check.
+  // shortcut: findings have no position column, so they come back in Postgres's order (insert order
+  // in practice, not by guarantee). The page sorts them by severity within each check.
+  const { rows } = await pool.query(
+    `select s.id, ${SCAN_STATUS}, s.error, s.score, s.repo_confirmed, s.started_at, s.finished_at,
+       s.checks, s.ai_summary, s.ai_steps,
+       coalesce((select json_agg(json_build_object('check_type', f.check_type, 'severity', f.severity,
+                                                   'title', f.title, 'details', f.details))
+                 from findings f where f.scan_id = s.id), '[]') as findings
+     from scans s join apps a on a.id = s.app_id
+     where s.id = $1 and a.id = $2 and a.user_id = $3`,
+    [req.params.scanId, req.params.id, req.userId],
+  );
+  if (!rows[0]) return res.status(404).json({ error: 'Scan not found' });
+  const { checks, findings, ai_summary: text, ai_steps: steps, ...scan } = rows[0];
+  res.json({ scan, checks, findings, summary: text ? { text, steps } : null });
 });

@@ -56,6 +56,8 @@ test('every apps route refuses a visitor who is not logged in', async () => {
   assert.equal((await api('/')).status, 401);
   assert.equal((await api('/', { method: 'POST', body: validApp })).status, 401);
   assert.equal((await api(`/${randomUUID()}`, { method: 'DELETE' })).status, 401);
+  assert.equal((await api(`/${randomUUID()}/scans`)).status, 401);
+  assert.equal((await api(`/${randomUUID()}/scans/${randomUUID()}`)).status, 401);
 });
 
 test('a logged-in user adds an app and sees it in their list', async () => {
@@ -127,6 +129,177 @@ test('an account is capped at 20 apps', async () => {
   );
   const res = await api('/', { method: 'POST', cookie: carol.cookie, body: validApp });
   assert.equal(res.status, 409);
+});
+
+// The report routes (card 8). Each test uses its own users, so the counts in the tests above stay
+// right. Scans and findings go straight into the database: the scan route itself needs the network.
+
+// Add an app for this user through the API and return its id.
+async function newApp(user) {
+  const res = await api('/', { method: 'POST', cookie: user.cookie, body: validApp });
+  assert.equal(res.status, 201);
+  return (await res.json()).app.id;
+}
+
+// Save a scan for this app and return its id. started_at is minutesAgo before now, so tests set
+// the order; checks and the AI summary are null unless given, like a scan from before card 7.
+async function addScan(appId, { minutesAgo = 0, status = 'done', score = null, checks = null, summary = null, steps = null } = {}) {
+  const { rows } = await pool.query(
+    `insert into scans (app_id, status, score, checks, ai_summary, ai_steps, started_at)
+     values ($1, $2, $3, $4, $5, $6, now() - make_interval(mins => $7))
+     returning id`,
+    [appId, status, score, checks && JSON.stringify(checks), summary, steps, minutesAgo],
+  );
+  return rows[0].id;
+}
+
+test("the report routes give another user's app or scan, and a scan under the wrong app, the same 404 as a missing one", async () => {
+  const dave = await newUser('dave');
+  const erin = await newUser('erin');
+  const davesApp = await newApp(dave);
+  const davesOtherApp = await newApp(dave);
+  const scanId = await addScan(davesApp);
+
+  // The owner gets both, so the 404s below come from the scoping, not from a broken route.
+  assert.equal((await api(`/${davesApp}/scans`, { cookie: dave.cookie })).status, 200);
+  assert.equal((await api(`/${davesApp}/scans/${scanId}`, { cookie: dave.cookie })).status, 200);
+
+  const missingApp = await api(`/${randomUUID()}/scans`, { cookie: dave.cookie });
+  const missingScan = await api(`/${davesApp}/scans/${randomUUID()}`, { cookie: dave.cookie });
+  assert.equal(missingApp.status, 404);
+  assert.equal(missingScan.status, 404);
+  const appNotFound = await missingApp.json();
+  const scanNotFound = await missingScan.json();
+
+  const refused = [
+    ["Erin lists Dave's scans", await api(`/${davesApp}/scans`, { cookie: erin.cookie }), appNotFound],
+    ["Erin opens Dave's scan", await api(`/${davesApp}/scans/${scanId}`, { cookie: erin.cookie }), scanNotFound],
+    ['Dave opens his scan under his other app', await api(`/${davesOtherApp}/scans/${scanId}`, { cookie: dave.cookie }), scanNotFound],
+  ];
+  for (const [what, res, missing] of refused) {
+    assert.equal(res.status, 404, what);
+    assert.deepEqual(await res.json(), missing, `${what}: same answer as a missing one`);
+  }
+});
+
+test('the scan list is newest first, stops at 20 and carries no findings', async () => {
+  const frank = await newUser('frank');
+  const appId = await newApp(frank);
+
+  const empty = await api(`/${appId}/scans`, { cookie: frank.cookie });
+  assert.equal(empty.status, 200);
+  assert.deepEqual((await empty.json()).scans, [], 'an app with no scans gets an empty list');
+
+  // 21 scans one minute apart, saved oldest first; ids[0] is the newest.
+  const ids = [];
+  for (let minutesAgo = 20; minutesAgo >= 0; minutesAgo--) ids.unshift(await addScan(appId, { minutesAgo, score: 90 }));
+  await pool.query(
+    `insert into findings (scan_id, check_type, severity, title) values ($1, 'headers', 'low', 'A finding')`,
+    [ids[0]],
+  );
+
+  const { scans } = await (await api(`/${appId}/scans`, { cookie: frank.cookie })).json();
+  assert.deepEqual(
+    scans.map((s) => s.id),
+    ids.slice(0, 20),
+    'the newest 20, newest first',
+  );
+  assert.deepEqual(Object.keys(scans[0]).sort(), ['finished_at', 'id', 'score', 'started_at', 'status'], 'no findings');
+});
+
+test('one scan comes back with its checks, findings and stored summary; a scan from before card 7 still opens', async () => {
+  const gina = await newUser('gina');
+  const appId = await newApp(gina);
+  const checks = { headers: 'done', secrets: 'done', supabase: 'skipped' };
+  const scanId = await addScan(appId, {
+    score: 84,
+    checks,
+    summary: 'Two security headers are missing.',
+    steps: ['Add a Content-Security-Policy header.', 'Add a Strict-Transport-Security header.'],
+  });
+  await pool.query(
+    `insert into findings (scan_id, check_type, severity, title, details) values
+       ($1, 'headers', 'medium', 'No Content-Security-Policy header', '{"header": "content-security-policy"}'),
+       ($1, 'headers', 'medium', 'No Strict-Transport-Security header', '{"header": "strict-transport-security"}')`,
+    [scanId],
+  );
+
+  const res = await api(`/${appId}/scans/${scanId}`, { cookie: gina.cookie });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.scan.id, scanId);
+  assert.equal(body.scan.status, 'done');
+  assert.equal(body.scan.score, 84);
+  assert.equal(body.scan.ai_summary, undefined, 'the summary is not repeated inside scan');
+  assert.deepEqual(body.checks, checks);
+  assert.deepEqual(body.summary, {
+    text: 'Two security headers are missing.',
+    steps: ['Add a Content-Security-Policy header.', 'Add a Strict-Transport-Security header.'],
+  });
+  assert.deepEqual(
+    body.findings.map((f) => f.details.header).sort(),
+    ['content-security-policy', 'strict-transport-security'],
+  );
+  assert.deepEqual(Object.keys(body.findings[0]).sort(), ['check_type', 'details', 'severity', 'title']);
+
+  // From before card 7: no checks, no score, no summary, only findings.
+  const oldId = await addScan(appId, { minutesAgo: 60 * 24 });
+  await pool.query(
+    `insert into findings (scan_id, check_type, severity, title, details)
+     values ($1, 'secrets', 'critical', 'Stripe secret key', '{"file": "server.js", "line": 3}')`,
+    [oldId],
+  );
+  const oldRes = await api(`/${appId}/scans/${oldId}`, { cookie: gina.cookie });
+  assert.equal(oldRes.status, 200);
+  const old = await oldRes.json();
+  assert.equal(old.checks, null);
+  assert.equal(old.summary, null);
+  assert.equal(old.scan.score, null);
+  assert.deepEqual(
+    old.findings.map((f) => f.title),
+    ['Stripe secret key'],
+  );
+});
+
+test('a malformed app or scan id on the report routes gets 404 before any database query', async () => {
+  const hank = await newUser('hank');
+  // Count every query the app makes while these requests run. requireAuth only reads the cookie.
+  const realQuery = pool.query;
+  let queries = 0;
+  pool.query = (...args) => {
+    queries += 1;
+    return realQuery.apply(pool, args);
+  };
+  try {
+    assert.equal((await api('/not-a-uuid/scans', { cookie: hank.cookie })).status, 404);
+    assert.equal((await api(`/not-a-uuid/scans/${randomUUID()}`, { cookie: hank.cookie })).status, 404);
+    assert.equal((await api(`/${randomUUID()}/scans/not-a-uuid`, { cookie: hank.cookie })).status, 404);
+  } finally {
+    pool.query = realQuery;
+  }
+  assert.equal(queries, 0);
+});
+
+test("a scan still 'running' 5 minutes after it started reads as interrupted; a newer one still reads running", async () => {
+  const ivy = await newUser('ivy');
+  const appId = await newApp(ivy);
+  const stale = await addScan(appId, { status: 'running', minutesAgo: 10 });
+  const live = await addScan(appId, { status: 'running', minutesAgo: 0 });
+
+  const { scans } = await (await api(`/${appId}/scans`, { cookie: ivy.cookie })).json();
+  assert.deepEqual(
+    scans.map((s) => [s.id, s.status]),
+    [
+      [live, 'running'],
+      [stale, 'interrupted'],
+    ],
+  );
+  const report = await (await api(`/${appId}/scans/${stale}`, { cookie: ivy.cookie })).json();
+  assert.equal(report.scan.status, 'interrupted');
+  assert.deepEqual(report.findings, [], 'a scan with no findings gets an empty list');
+
+  const { rows } = await pool.query('select status from scans where id = $1', [stale]);
+  assert.equal(rows[0].status, 'running', 'reading a scan never changes its row');
 });
 
 test('URL cleaners accept the normal forms and reject the rest', () => {

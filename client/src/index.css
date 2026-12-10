@@ -207,6 +207,27 @@ button.secondary {
   color: var(--good);
 }
 
+/* The report (card 8): each check's name above its result and findings. */
+.apps h3 {
+  margin: 8px 0 2px;
+  font-size: 16px;
+}
+
+/* Past scans (card 8): one link-style button per scan, the open one in bold. */
+.history {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+.history button.link {
+  margin-top: 0;
+  padding: 2px 0;
+}
+.history button.link[aria-current='true'] {
+  font-weight: 700;
+  text-decoration: none;
+}
+
 /* The scan score (card 6): the first line of a scan result. */
 .score {
   font-weight: 600;

@@ -3,9 +3,9 @@ import { useAppDispatch, useAppSelector } from '../store'
 import { api } from '../store/api'
 import { addApp, fetchApps, removeApp } from '../store/appsSlice'
 
-// One scan as POST /api/apps/:id/scans returns it. Headers findings carry the header name;
-// secrets findings carry the file, the line and the masked value; Supabase findings carry
-// the table name (its title already says it).
+// One scan as POST /api/apps/:id/scans returns it, or as GET /api/apps/:id/scans/:scanId reopens
+// it (card 8). Headers findings carry the header name; secrets findings carry the file, the line
+// and the masked value; Supabase findings carry the table name (its title already says it).
 type Finding = {
   check_type: 'headers' | 'secrets' | 'supabase'
   severity: string
@@ -19,19 +19,58 @@ type Finding = {
     table?: string
   }
 }
+type CheckName = Finding['check_type']
 // 'skipped': only the Supabase check, when the app has no Supabase project (not a failure).
 type CheckOutcome = 'done' | 'failed' | 'not_run' | 'skipped'
 type ScanResult = {
-  // score: 0 to 100, or null when a check failed or did not run (see server/src/score.js).
-  // Optional: an API from before card 6 sends none.
-  scan: { id: string; status: 'done' | 'failed'; error: string | null; score?: number | null }
-  checks: { headers: CheckOutcome; secrets: CheckOutcome; supabase: CheckOutcome }
+  scan: {
+    id: string
+    // 'running' and 'interrupted' come only on a reopened scan: still running, or cut off by a
+    // server restart. The server decides which (SCAN_STATUS in server/src/routes/apps.js).
+    status: 'running' | 'interrupted' | 'done' | 'failed'
+    error: string | null
+    // score: 0 to 100, or null when a check failed or did not run (see server/src/score.js).
+    // Optional: an API from before card 6 sends none.
+    score?: number | null
+    started_at: string
+  }
+  // null on a scan from before card 7, which saved no result per check.
+  checks: Record<CheckName, CheckOutcome> | null
   findings: Finding[]
 }
 // The AI summary of a scan: being written, the summary, or null when there is none.
 type Summary = 'writing' | { text: string; steps: string[] } | null
-// Per app: still running, the result, or why the request itself failed.
-type ScanState = { running: true } | { result: ScanResult; summary: Summary } | { error: string }
+// Per app, the report shown under it: a scan running, a saved scan being opened (its id), the
+// report, or why the request itself failed.
+type ScanState = { running: true } | { opening: string } | { result: ScanResult; summary: Summary } | { error: string }
+// One line of an app's scan history, as GET /api/apps/:id/scans returns it.
+type ScanRow = { id: string; status: ScanResult['scan']['status']; score: number | null; started_at: string }
+// Per app, its open "Past scans" list: the scans, loading, or why they could not be loaded.
+type History = ScanRow[] | 'loading' | { error: string }
+
+// The three checks in the order the report shows them, with the name each is shown under.
+const CHECKS: CheckName[] = ['headers', 'secrets', 'supabase']
+const CHECK_NAMES: Record<CheckName, string> = {
+  headers: 'Security headers',
+  secrets: 'Secrets in the repo',
+  supabase: 'Supabase tables',
+}
+// The line for a check that ran and found nothing.
+const ALL_GOOD: Record<CheckName, string> = {
+  headers: 'All security headers are in place.',
+  secrets: 'No known key formats found in the repo.',
+  supabase: 'No readable tables found. (A table with row-level security on and an empty table look the same.)',
+}
+// Most serious first, for sorting the findings within each check.
+const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low']
+
+// A scan's start time in the browser's time zone, like "10 Dec 2026, 14:03".
+const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+
+// True while this app is still waiting for this saved scan to open, so a late answer for a scan
+// the user has since moved away from is dropped.
+const isOpening = (state: ScanState | undefined, scanId: string) =>
+  !!state && 'opening' in state && state.opening === scanId
 
 // The logged-in user's apps: the "add an app" form and the list.
 // App renders this only when someone is logged in.
@@ -41,9 +80,11 @@ export function Apps() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [removeError, setRemoveError] = useState<string | null>(null)
-  // shortcut: the latest scan result lives only in this component until the report page
-  // (card 8) loads saved scans; the scans and findings are already saved on the server.
+  // Per app, the report shown under it: the scan just run, or a saved one opened from its past
+  // scans. Saved scans are loaded from the server (card 8), so a reload loses only which was open.
   const [scans, setScans] = useState<Record<string, ScanState>>({})
+  // Per app, its "Past scans" list while it is open; no entry means closed.
+  const [history, setHistory] = useState<Record<string, History>>({})
   // Per app: whether "I confirm this app is mine" is ticked. The secrets and Supabase checks
   // only run when it is; the server stores the choice with the scan and refuses them without it.
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({})
@@ -95,6 +136,15 @@ export function Apps() {
     }
     // Show the score and the findings now; the AI summary is a separate request and can take a while.
     setScans((s) => ({ ...s, [id]: { result, summary: 'writing' } }))
+    // The new scan heads the "Past scans" list, if that is open.
+    loadHistory(id)
+    await askSummary(id, result)
+  }
+
+  // Ask for a scan's AI summary and show it with the report. The server returns a stored summary
+  // without calling the AI, and calls it at most once per scan, so a fresh scan and a reopened one
+  // use this same request.
+  async function askSummary(id: string, result: ScanResult) {
     let summary: Summary = null
     try {
       const path = `/api/apps/${id}/scans/${result.scan.id}/summary`
@@ -105,9 +155,61 @@ export function Apps() {
     }
     setScans((s) => {
       const now = s[id]
-      // Drop it if a newer scan of this app has started since.
-      return now && 'result' in now && now.result === result ? { ...s, [id]: { result, summary } } : s
+      // Drop it if another scan of this app has been run or opened since. Matched by scan id, not by
+      // object, because reopening the same scan makes a new result object for it.
+      if (!(now && 'result' in now && now.result.scan.id === result.scan.id)) return s
+      // Reopening a scan while its summary is still being written sends a second request, which
+      // gets null (the first holds the claim). Whichever answer comes last, a real summary stays.
+      if (!summary && now.summary && now.summary !== 'writing') return s
+      return { ...s, [id]: { result: now.result, summary } }
     })
+  }
+
+  // Open a saved scan's report under its app. A stored summary comes with it; without one, the
+  // page asks the summary route once, as after a fresh scan.
+  // A scan opened while it is still running is not polled; opening it again shows where it got to.
+  async function onOpen(id: string, scanId: string) {
+    // Not while this app is scanning: the report slot holds that scan, and replacing it would
+    // also re-enable the Scan button mid-scan.
+    if (scans[id] && 'running' in scans[id]) return
+    setScans((s) => ({ ...s, [id]: { opening: scanId } }))
+    let report: ScanResult & { summary: Summary }
+    try {
+      report = await api<ScanResult & { summary: Summary }>(`/api/apps/${id}/scans/${scanId}`)
+    } catch (err) {
+      const error = (err as Error).message
+      setScans((s) => (isOpening(s[id], scanId) ? { ...s, [id]: { error } } : s))
+      return
+    }
+    const { summary, ...result } = report
+    setScans((s) => (isOpening(s[id], scanId) ? { ...s, [id]: { result, summary: summary ?? 'writing' } } : s))
+    // If the user has moved on, askSummary drops the answer; the request itself is harmless.
+    if (!summary) await askSummary(id, result)
+  }
+
+  // Load an app's past scans into its list. The answer is kept only while the list is open.
+  async function loadHistory(id: string) {
+    try {
+      const { scans: rows } = await api<{ scans: ScanRow[] }>(`/api/apps/${id}/scans`)
+      setHistory((h) => (id in h ? { ...h, [id]: rows } : h))
+    } catch (err) {
+      const error = (err as Error).message
+      setHistory((h) => (id in h ? { ...h, [id]: { error } } : h))
+    }
+  }
+
+  // Open or close an app's "Past scans" list.
+  function toggleHistory(id: string) {
+    if (history[id]) {
+      setHistory((h) => {
+        const next = { ...h }
+        delete next[id]
+        return next
+      })
+      return
+    }
+    setHistory((h) => ({ ...h, [id]: 'loading' }))
+    loadHistory(id)
   }
 
   async function onRemove(id: string, liveUrl: string) {
@@ -253,10 +355,26 @@ export function Apps() {
                   >
                     {scans[app.id] && 'running' in scans[app.id] ? 'Scanning…' : 'Scan'}
                   </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    aria-expanded={history[app.id] !== undefined}
+                    onClick={() => toggleHistory(app.id)}
+                  >
+                    Past scans
+                  </button>
                   <button type="button" className="secondary" onClick={() => onRemove(app.id, app.live_url)}>
                     Remove
                   </button>
                 </div>
+                {history[app.id] && (
+                  <ScanHistory
+                    history={history[app.id]}
+                    openId={openScanId(scans[app.id])}
+                    scanning={!!scans[app.id] && 'running' in scans[app.id]}
+                    onOpen={(scanId) => onOpen(app.id, scanId)}
+                  />
+                )}
                 <ScanOutcome state={scans[app.id]} />
               </li>
             ))}
@@ -267,12 +385,73 @@ export function Apps() {
   )
 }
 
-// The result of one scan under its app: the score (or why there is none), why a check failed
-// or did not run (if any), an "all good" line for each check that ran clean, the findings, and
-// last the AI summary of it all.
-// A failed check never hides the other check's findings.
+// The id of the scan whose report is open, or opening, under an app.
+function openScanId(state?: ScanState) {
+  if (state && 'opening' in state) return state.opening
+  if (state && 'result' in state) return state.result.scan.id
+  return undefined
+}
+
+// An app's past scans, newest first. Choosing one opens its report below the list; not while the
+// app is scanning (onOpen refuses then too).
+function ScanHistory(props: { history: History; openId?: string; scanning: boolean; onOpen: (scanId: string) => void }) {
+  const { history, openId, scanning, onOpen } = props
+  if (history === 'loading') return <p className="hint">Loading past scans…</p>
+  if ('error' in history) {
+    return (
+      <p className="bad" role="alert">
+        Could not load past scans: {history.error}
+      </p>
+    )
+  }
+  if (history.length === 0) return <p className="hint">No scans yet.</p>
+  return (
+    <ul className="history">
+      {history.map((row) => (
+        <li key={row.id}>
+          <button
+            type="button"
+            className="link"
+            aria-current={row.id === openId ? 'true' : undefined}
+            aria-disabled={scanning || undefined}
+            onClick={() => onOpen(row.id)}
+          >
+            {when(row.started_at)}: {scanLabel(row)}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+// How one scan sums up in the history list.
+function scanLabel({ status, score }: ScanRow) {
+  if (typeof score === 'number') return `Score ${score} / 100`
+  if (status === 'interrupted') return 'Interrupted'
+  if (status === 'running') return 'Running'
+  return 'No score'
+}
+
+// Why a scan has no score, shown after "No score:". A fresh scan lacks one only when a check did not
+// complete; a reopened one can also have been cut off, still be running, or be older than the score.
+function noScoreReason(scan: ScanResult['scan'], incomplete: CheckName[]) {
+  if (scan.status === 'interrupted') return 'the scan was interrupted, probably by a server restart. Scan again.'
+  if (scan.status === 'running') return 'this scan is still running.'
+  if (incomplete.length > 0) {
+    const names = new Intl.ListFormat('en').format(incomplete)
+    return `the ${names} ${incomplete.length === 1 ? 'check' : 'checks'} did not complete.`
+  }
+  if (scan.status === 'failed') return 'the scan could not finish.'
+  return 'this scan is from before LaunchCheck scored scans.'
+}
+
+// The report of one scan under its app: one view for a scan just run and a saved scan reopened.
+// When it ran, the score (or why there is none), why a check failed or did not run (if any), then
+// each check with its result and its findings, and last the AI summary of it all.
+// A failed check never hides another check's findings.
 function ScanOutcome({ state }: { state?: ScanState }) {
   if (!state || 'running' in state) return null
+  if ('opening' in state) return <p className="hint">Opening the report…</p>
   if ('error' in state) {
     return (
       <p className="bad" role="alert">
@@ -283,38 +462,58 @@ function ScanOutcome({ state }: { state?: ScanState }) {
   const { scan, checks, findings } = state.result
   // typeof, not !== null: an API from before card 6 sends no score at all.
   const hasScore = typeof scan.score === 'number'
-  // "All good" only for a check that actually ran and found nothing.
-  const clean = (check: Finding['check_type']) =>
-    checks[check] === 'done' && !findings.some((f) => f.check_type === check)
   // The checks that kept this scan from a score; the reason for each is in scan.error below.
-  const incomplete = (Object.keys(checks) as Finding['check_type'][]).filter(
-    (check) => checks[check] === 'failed' || checks[check] === 'not_run',
-  )
+  const incomplete = CHECKS.filter((check) => checks?.[check] === 'failed' || checks?.[check] === 'not_run')
   return (
     <>
-      {hasScore && <p className="score">Score: {scan.score} / 100</p>}
-      {incomplete.length > 0 && (
-        <p className="score">
-          No score: the {new Intl.ListFormat('en').format(incomplete)} {incomplete.length === 1 ? 'check' : 'checks'}{' '}
-          did not complete.
-        </p>
-      )}
+      <p className="hint">Scan of {when(scan.started_at)}</p>
+      <p className="score">{hasScore ? `Score: ${scan.score} / 100` : `No score: ${noScoreReason(scan, incomplete)}`}</p>
       {scan.error && (
         <p className="bad" role="alert">
           {scan.error}
         </p>
       )}
-      {clean('headers') && <p className="good">All security headers are in place.</p>}
-      {clean('secrets') && <p className="good">No known key formats found in the repo.</p>}
-      {clean('supabase') && (
-        <p className="good">
-          No readable tables found. (A table with row-level security on and an empty table look the same.)
+      {CHECKS.map((check) => (
+        <CheckResult
+          key={check}
+          check={check}
+          outcome={checks?.[check]}
+          findings={findings.filter((f) => f.check_type === check)}
+        />
+      ))}
+      {/* Only with findings: a scan whose results could not be saved also has no checks, and no findings. */}
+      {!checks && findings.length > 0 && (
+        <p className="hint">
+          This scan was saved before LaunchCheck kept each check's result, so only its findings are shown.
         </p>
       )}
-      {checks.supabase === 'skipped' && <p className="hint">Supabase check skipped: no project added.</p>}
-      {findings.length > 0 && (
+      <AiSummary summary={state.summary} hasScore={hasScore} hasFindings={findings.length > 0} />
+    </>
+  )
+}
+
+// One check in a report: its name, how it ended, and its findings, most serious first.
+// A check with no result (a scan from before card 7) and no findings is left out.
+function CheckResult(props: { check: CheckName; outcome?: CheckOutcome; findings: Finding[] }) {
+  const { check, outcome, findings } = props
+  if (!outcome && findings.length === 0) return null
+  // sort is stable, so findings of the same severity keep the order they came in.
+  const sorted = [...findings].sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
+  return (
+    <div>
+      <h3>{CHECK_NAMES[check]}</h3>
+      {/* "All good" only for a check that actually ran and found nothing. */}
+      {outcome === 'done' && findings.length === 0 && <p className="good">{ALL_GOOD[check]}</p>}
+      {outcome === 'failed' && (
+        <p className="bad">
+          Did not complete; the reason is above.{findings.length > 0 && ' It found these before it stopped:'}
+        </p>
+      )}
+      {outcome === 'not_run' && <p className="hint">Not run; the reason is above.</p>}
+      {outcome === 'skipped' && <p className="hint">Skipped: no project added.</p>}
+      {sorted.length > 0 && (
         <ul className="findings">
-          {findings.map((f, i) => (
+          {sorted.map((f, i) => (
             // Two secrets can share a title (the same key type twice), so the index is part of the key.
             <li key={`${i}-${f.title}`}>
               <span className={`severity ${f.severity}`}>{f.severity}</span> {f.title}
@@ -330,8 +529,7 @@ function ScanOutcome({ state }: { state?: ScanState }) {
           ))}
         </ul>
       )}
-      <AiSummary summary={state.summary} hasScore={hasScore} hasFindings={findings.length > 0} />
-    </>
+    </div>
   )
 }
 
