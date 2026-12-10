@@ -4,7 +4,7 @@ import appsReducer from './appsSlice'
 import authReducer from './authSlice'
 
 // The single Redux store for the app. Each slice owns one part of the state.
-// The scan slice joins here when scans exist (Trello cards 3 to 8).
+// Scan reports stay in the Apps component (card 8): nothing else reads them, so no scan slice.
 export const store = configureStore({
   reducer: {
     auth: authReducer,
