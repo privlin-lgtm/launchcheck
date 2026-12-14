@@ -93,15 +93,15 @@ test('documentation samples and ordinary code give no findings', () => {
 // Each case is 1 MB, the largest file the check reads, with a real-looking key on the line
 // after it to prove the scan still works.
 const MB = 1024 * 1024;
-const oneLine = (unit) => unit.repeat(Math.ceil(MB / unit.length)).slice(0, MB);
-for (const [name, text, pattern, line] of [
-  ['one line of "-eyJ" repeated', oneLine('-eyJ'), 'supabase-service-role', 2],
-  ['one line of unfinished database URLs', oneLine('postgres' + '://a:'), 'database-url', 2],
-  ['only line breaks', '\n'.repeat(MB), 'aws-access-key', MB + 2],
+for (const [name, unit, pattern, line] of [
+  ['one line of "-eyJ" repeated', '-eyJ', 'supabase-service-role', 2],
+  ['one line of unfinished database URLs', 'postgres' + '://a:', 'database-url', 2],
+  ['only line breaks', '\n', 'aws-access-key', MB + 2],
 ]) {
   test(`a crafted 1 MB file is scanned in under 500 ms: ${name}`, () => {
+    const text = `${''.padEnd(MB, unit)}\n${FAKE[pattern]}`;
     const start = performance.now();
-    const findings = secretFindings('src/app.js', `${text}\n${FAKE[pattern]}`);
+    const findings = secretFindings('src/app.js', text);
     const ms = Math.round(performance.now() - start);
     assert.deepEqual(findings.map((f) => [f.details.pattern, f.details.line]), [[pattern, line]]);
     assert.ok(ms < 500, `took ${ms} ms`);
