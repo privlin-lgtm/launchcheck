@@ -43,7 +43,7 @@ The JSON holds:
 
 Write:
 - summary: 2 or 3 short sentences on what was found and what matters most, at most 500 characters. If nothing was found, say so plainly.
-- steps: what to do, most serious first, at most 6 steps of one or two sentences and 250 characters each. Combine findings that share a fix. A key found in the code must be replaced with a new one, not only deleted, because it stays in the repo's history. Use an empty list if there is nothing to fix.
+- steps: what to do, most serious first, at most 6 steps of one or two sentences and 250 characters each. Combine findings that share a fix. A key found in the code must be replaced with a new one, not only deleted, because the old one stays in the repo's history. The new key goes in a server-side environment variable: never tell the owner to put it in the code or in the file where the old one was found. Use an empty list if there is nothing to fix.
 
 Use plain text and plain words. No links or web addresses, no HTML tags or angle brackets, no Markdown.`;
 
