@@ -453,7 +453,7 @@ function noScoreReason(scan: ScanResult['scan'], incomplete: CheckName[]) {
   if (scan.status === 'interrupted') return 'the scan was interrupted, probably by a server restart. Scan again.'
   if (scan.status === 'running') return 'this scan is still running.'
   if (incomplete.length > 0) {
-    const names = new Intl.ListFormat('en').format(incomplete)
+    const names = new Intl.ListFormat('en').format(incomplete.map((check) => (check === 'supabase' ? 'Supabase' : check)))
     return `the ${names} ${incomplete.length === 1 ? 'check' : 'checks'} did not complete.`
   }
   if (scan.status === 'failed') return 'the scan could not finish.'
