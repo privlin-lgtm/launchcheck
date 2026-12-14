@@ -14,7 +14,9 @@ const TOTAL_TIMEOUT_MS = 15_000;
 // Caps against a huge repo or a "zip bomb": the download as it arrives (gzipped), the
 // unpacked tar stream, and each single file. A file over the cap is skipped, not an error.
 const MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024;
-// 50 MB keeps the regex pass to a few seconds of CPU on Render's small instance.
+// Measured on a laptop, 14 Dec 2026: 50 MB of ordinary code takes 1 to 1.5 seconds of CPU.
+// The slowest crafted files found take about 8, or 0.25 per 1 MB file. Render's small instance
+// is slower (not measured), and TOTAL_TIMEOUT_MS can only stop the scan between two files.
 const MAX_UNPACKED_BYTES = 50 * 1024 * 1024;
 const MAX_FILE_BYTES = 1024 * 1024;
 // A repo full of matches would fill the database; the list stops here and says so.
@@ -49,7 +51,10 @@ export const PATTERNS = [
     id: 'supabase-service-role',
     severity: 'critical',
     title: 'Supabase service_role key in code',
-    regex: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
+    // The (?<!...) start keeps a crafted line fast: with \b, every "-eyJ" in one long line
+    // started a new search to the end of that line. The 4096 limits are a second guard.
+    // {"role":"service_role"} is eyJ plus 28 characters, so a shorter payload is never parsed.
+    regex: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{1,4096}\.eyJ[A-Za-z0-9_-]{28,4096}\.[A-Za-z0-9_-]{1,4096}/g,
     keep: (jwt) => {
       try {
         return JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8')).role === 'service_role';
@@ -59,12 +64,13 @@ export const PATTERNS = [
     },
   },
   // A Postgres URL that carries a user, a password and a host. A local database or a
-  // ${PLACEHOLDER} / <placeholder> password is not a leak.
+  // ${PLACEHOLDER} / <placeholder> password is not a leak. Each part has a length limit, so
+  // the many "postgres://" in a crafted line cannot each search to the end of it.
   {
     id: 'database-url',
     severity: 'critical',
     title: 'Database URL with a password in code',
-    regex: /\bpostgres(?:ql)?:\/\/[^\s:/@'"`]+:[^\s@'"`]+@[^\s/:?'"`]+/g,
+    regex: /\bpostgres(?:ql)?:\/\/[^\s:/@'"`]{1,256}:[^\s@'"`]{1,256}@[^\s/:?'"`]{1,256}/g,
     keep: (url) => {
       const [, password, host] = /:\/\/[^:]+:([^@]+)@(.+)$/.exec(url);
       return !/^[$<{]/.test(password) && !/^(localhost|127\.0\.0\.1|db|postgres)$/i.test(host);
@@ -73,6 +79,11 @@ export const PATTERNS = [
   // RSA, EC, OPENSSH, ENCRYPTED and plain PKCS#8 keys, and PGP private key blocks.
   { id: 'private-key', severity: 'critical', title: 'Private key in code', regex: /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----/g },
 ];
+
+// The shortest key any pattern can report: a postgres:// URL with a one-letter user, password
+// and host. Shorter lines are skipped, so a file of a million line breaks stays fast. A new
+// pattern with a shorter match must lower this.
+const MIN_KEY_LENGTH = 16;
 
 // Documentation samples (AWS's AKIAIOSFODNN7EXAMPLE, "sk_live_example...") are not real keys.
 const SAMPLE = /example/i;
@@ -124,6 +135,7 @@ export function secretFindings(path, text) {
   }
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
+    if (lines[i].length < MIN_KEY_LENGTH) continue;
     for (const { id, severity, title, regex, keep } of PATTERNS) {
       for (const [match] of lines[i].matchAll(regex)) {
         if (!SAMPLE.test(match) && (!keep || keep(match))) add(id, severity, title, i + 1, mask(match));
