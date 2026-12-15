@@ -200,6 +200,7 @@ function refusedAsBusy(res) {
   return true;
 }
 
+// POST /api/apps/:id/scans: the busy check, the per-account limit, then the scan (runScan, below).
 // The busy check runs twice. Before scanLimiter, so a refused scan does not use up one of the
 // user's 10. Again as the place is taken, because requests sent together on one connection can
 // all pass the first check before any of them has taken a place. One refused there does use up
