@@ -8,7 +8,7 @@ Scope: [final-project-scope-draft-2026-11-20.md](final-project-scope-draft-2026-
 
 ## The shape of it
 - **Three and a half weeks, three milestones.** The app is deployed from day one, so the final deploy is never a risk.
-- **Working days:** Sun to Thu, plus Monday after BNI. Fri 27 Nov is blocked (family event). Nothing on Shabbat. Exelent hours come first on any day they clash.
+- **Working days:** Sun to Thu, plus Monday evenings. Nothing on Shabbat.
 - **Trello:** move one card a day at least (DI checks daily progress). One feature branch and one PR into main per task.
 
 ## Milestone 1: skeleton, auth and the first two checks (Wed 25 Nov to Thu 3 Dec)
