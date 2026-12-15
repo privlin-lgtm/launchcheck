@@ -99,7 +99,8 @@ function readCredentials(body) {
   }
   const cleanEmail = normaliseEmail(email);
   // \0 is refused because Postgres cannot store it and would answer with an error.
-  if (cleanEmail.length > MAX_EMAIL_LENGTH || !/^[^\s@\0]+@[^\s@\0]+\.[^\s@\0]+$/.test(cleanEmail)) {
+  if (cleanEmail.length > MAX_EMAIL_LENGTH || cleanEmail.includes('\0')
+    || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return { error: 'Enter a valid email address' };
   }
   // bcrypt reads only the first 72 bytes, so longer passwords are refused, not silently cut.
