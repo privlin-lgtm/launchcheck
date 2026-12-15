@@ -186,6 +186,45 @@ const scanLimiter = rateLimit({
   message: { error: 'Too many scans. Try again in 15 minutes.' },
 });
 
+// Across all accounts: at most this many scans at once. scanLimiter counts per account and sign-up
+// is free, so without this a handful of scans could take all of Render's small CPU, and log-ins
+// would wait. Every scan counts, with or without the repo tick.
+// shortcut: in memory, so it holds for one server process. Count in the database if there are more.
+const MAX_SCANS_IN_FLIGHT = 3;
+let scansInFlight = 0;
+
+// Answers 503 and returns true when every place is taken.
+function refusedAsBusy(res) {
+  if (scansInFlight < MAX_SCANS_IN_FLIGHT) return false;
+  res.status(503).json({ error: 'LaunchCheck is busy. Try again in a minute.' });
+  return true;
+}
+
+// POST /api/apps/:id/scans: the busy check, the per-account limit, then the scan (runScan, below).
+// The busy check runs twice. Before scanLimiter, so a refused scan does not use up one of the
+// user's 10. Again as the place is taken, because requests sent together on one connection can
+// all pass the first check before any of them has taken a place. One refused there does use up
+// one of the 10; browsers never send requests that way.
+// The place is given back when the scan ends, however it ends, so every check must end: one that
+// hangs keeps its place until the server restarts. It is not given back when the browser
+// disconnects: the scan goes on, so closing the page must not make room for another.
+appsRouter.post(
+  '/:id/scans',
+  (req, res, next) => {
+    if (!refusedAsBusy(res)) next();
+  },
+  scanLimiter,
+  async (req, res) => {
+    if (refusedAsBusy(res)) return;
+    scansInFlight++;
+    try {
+      await runScan(req, res);
+    } finally {
+      scansInFlight--;
+    }
+  },
+);
+
 // POST /api/apps/:id/scans  { confirm_repo }  ->  201 { scan, checks, findings }.
 // Runs the security headers, secrets and Supabase checks side by side and saves the scan
 // with all findings. checks says how each check ended: 'done', 'failed', 'not_run', or
@@ -196,7 +235,7 @@ const scanLimiter = rateLimit({
 // scan is saved as failed with every reason, so a missing check is never silent.
 // shortcut: runs inside the request (each check at most 15 s, in parallel). If scans get
 // slower, move them to a background job and poll.
-appsRouter.post('/:id/scans', scanLimiter, async (req, res) => {
+async function runScan(req, res) {
   const { rows: apps } = await pool.query(
     `select repo_url, live_url, supabase_url, supabase_anon_key, supabase_tables
      from apps where id = $1 and user_id = $2`,
@@ -305,7 +344,7 @@ appsRouter.post('/:id/scans', scanLimiter, async (req, res) => {
   // shortcut: a server restart during the check still leaves the scan 'running'.
   // The report routes below show such a scan as 'interrupted' (see SCAN_STATUS).
   res.status(201).json({ scan: done[0], checks: outcome, findings });
-});
+}
 
 // POST /api/apps/:id/scans/:scanId/summary  ->  200 { summary }: { text, steps }, or null when
 // there is none (no API key, the call failed, or another request is writing it right now).

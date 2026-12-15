@@ -1,6 +1,10 @@
-import { after, before, test } from 'node:test';
+import { after, before, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import http from 'node:http';
+import https from 'node:https';
+import { createServer } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { app } from '../src/app.js';
 import { fetchHeaders, headerFindings, isPrivateAddress } from '../src/checks/headers.js';
 import { pool } from '../src/db/pool.js';
@@ -130,6 +134,30 @@ test('fetchHeaders refuses private targets and plain http before sending anythin
   await assert.rejects(fetchHeaders('https://[::1]/'), /private network/);
   await assert.rejects(fetchHeaders('http://example.com/'), /non-https/);
   await assert.rejects(fetchHeaders('https://some-internal-name/'), /without a domain name/);
+});
+
+test('a site that answers 101 Switching Protocols fails the check instead of hanging it', async () => {
+  // A check that never ends would keep its scan's place (MAX_SCANS_IN_FLIGHT in routes/apps.js)
+  // until the server restarts, and three of those would refuse every scan.
+  const site = createServer((socket) => {
+    socket.on('error', () => {}); // the check drops the connection
+    socket.once('data', () =>
+      socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n'),
+    );
+  });
+  await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
+  // The check's own request, sent to the local site instead.
+  const fake = mock.method(https, 'request', (_url, options, onResponse) =>
+    http.request(`http://127.0.0.1:${site.address().port}/`, { ...options, lookup: undefined }, onResponse),
+  );
+  try {
+    const stillWaiting = sleep(2000, 'still waiting', { ref: false });
+    const answer = await Promise.race([fetchHeaders('https://their-app.example.com/').catch((err) => err), stillWaiting]);
+    assert.equal(answer.userMessage, 'it did not answer with a web page', `got: ${answer}`);
+  } finally {
+    fake.mock.restore();
+    site.close();
+  }
 });
 
 test('scanning needs a login, and only the owner can scan an app', async () => {

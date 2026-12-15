@@ -110,6 +110,9 @@ function getOnce(url, signal) {
       },
     );
     req.on('error', reject);
+    // Node drops a "101 Switching Protocols" answer with no response and no error, and then the
+    // timeout has nothing left to stop. 'close' always comes, and after an answer it changes nothing.
+    req.on('close', () => reject(scanError('it did not answer with a web page')));
     req.end();
   });
 }

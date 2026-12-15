@@ -1,6 +1,8 @@
-import { after, before, test } from 'node:test';
+import { after, before, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { connect } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { app } from '../src/app.js';
 import { pool } from '../src/db/pool.js';
 import { cleanLiveUrl, cleanRepoUrl } from '../src/routes/apps.js';
@@ -135,8 +137,8 @@ test('an account is capped at 20 apps', async () => {
 // right. Scans and findings go straight into the database: the scan route itself needs the network.
 
 // Add an app for this user through the API and return its id.
-async function newApp(user) {
-  const res = await api('/', { method: 'POST', cookie: user.cookie, body: validApp });
+async function newApp(user, liveUrl = validApp.live_url) {
+  const res = await api('/', { method: 'POST', cookie: user.cookie, body: { ...validApp, live_url: liveUrl } });
   assert.equal(res.status, 201);
   return (await res.json()).app.id;
 }
@@ -300,6 +302,128 @@ test("a scan still 'running' 5 minutes after it started reads as interrupted; a 
 
   const { rows } = await pool.query('select status from scans where id = $1', [stale]);
   assert.equal(rows[0].status, 'running', 'reading a scan never changes its row');
+});
+
+// The cap on scans running at once (MAX_SCANS_IN_FLIGHT). "localhost." fails the headers check at
+// once without the internet (see headers.test.js), and GitHub is faked: the secrets check waits at
+// its first GitHub call until the test answers it, so the test decides which scans are running.
+const PRIVATE_HOST = 'https://localhost./';
+const realFetch = globalThis.fetch;
+
+// Runs the test with held, the GitHub calls waiting for an answer (one per running scan);
+// scan(appId, user), which starts a ticked scan; and running(n), which waits until n scans run.
+// At the end every waiting call is answered, so no scan outlives its test.
+async function withHeldGitHub(run) {
+  const held = [];
+  const started = [];
+  const savedToken = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = 'test-token';
+  const fake = mock.method(globalThis, 'fetch', (url, options) => {
+    if (!String(url).startsWith('https://api.github.com/')) return realFetch(url, options);
+    const call = Promise.withResolvers();
+    held.push({ finish: () => call.resolve(new Response('{}', { status: 404 })), fail: call.reject });
+    return call.promise;
+  });
+  const scan = (appId, user) => {
+    const res = api(`/${appId}/scans`, { method: 'POST', cookie: user.cookie, body: { confirm_repo: true } });
+    started.push(res);
+    return res;
+  };
+  const running = async (n) => {
+    const deadline = Date.now() + 3000;
+    while (held.length < n) {
+      if (Date.now() > deadline) assert.fail(`only ${held.length} of ${n} scans are running`);
+      await sleep(5);
+    }
+  };
+  try {
+    await run({ held, scan, running });
+  } finally {
+    for (const call of held) call.finish();
+    await Promise.allSettled(started);
+    fake.mock.restore();
+    if (savedToken === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = savedToken;
+  }
+}
+
+test('three scans run at once; a fourth, from any account, gets 503, saves no scan and costs its owner no scan', async () => {
+  const judy = await newUser('judy');
+  const ken = await newUser('ken');
+  const judysApp = await newApp(judy, PRIVATE_HOST);
+  const kensApp = await newApp(ken, PRIVATE_HOST);
+  await withHeldGitHub(async ({ scan, running }) => {
+    for (let i = 0; i < 3; i++) scan(judysApp, judy);
+    await running(3);
+
+    const fourth = await Promise.race([scan(kensApp, ken), sleep(3000, null, { ref: false })]);
+    assert.equal(fourth?.status, 503, 'the fourth scan was let in');
+    assert.deepEqual(await fourth.json(), { error: 'LaunchCheck is busy. Try again in a minute.' });
+    assert.equal(fourth.headers.get('ratelimit'), null, "not counted against Ken's 10 scans");
+    const { rowCount } = await pool.query('select 1 from scans where app_id = $1', [kensApp]);
+    assert.equal(rowCount, 0, 'no scan row was created');
+  });
+});
+
+test('when one of three scans finishes, the next one is accepted', async () => {
+  const leo = await newUser('leo');
+  const appId = await newApp(leo, PRIVATE_HOST);
+  await withHeldGitHub(async ({ held, scan, running }) => {
+    const three = [scan(appId, leo), scan(appId, leo), scan(appId, leo)];
+    await running(3);
+    held.shift().finish();
+    assert.equal((await Promise.any(three)).status, 201);
+
+    scan(appId, leo);
+    await running(3);
+  });
+});
+
+test('a scan whose check throws, or whose results cannot be saved, gives its place back', async () => {
+  const mia = await newUser('mia');
+  const appId = await newApp(mia, PRIVATE_HOST);
+  await withHeldGitHub(async ({ held, scan, running }) => {
+    const three = [scan(appId, mia), scan(appId, mia), scan(appId, mia)];
+    await running(3);
+    for (const call of held.splice(0)) call.fail(new TypeError('fetch failed'));
+    for (const res of await Promise.all(three)) {
+      assert.equal(res.status, 201);
+      assert.equal((await res.json()).checks.secrets, 'failed');
+    }
+
+    // The route catches a check that throws. A failed save throws out of the route itself.
+    const query = pool.query.bind(pool);
+    const broken = mock.method(pool, 'query', (text, values) =>
+      text.includes('insert into findings') ? Promise.reject(new Error('save failed')) : query(text, values),
+    );
+    try {
+      const unsaved = scan(appId, mia);
+      await running(1);
+      held.shift().finish();
+      assert.equal((await unsaved).status, 500);
+    } finally {
+      broken.mock.restore();
+    }
+
+    for (let i = 0; i < 3; i++) scan(appId, mia);
+    await running(3);
+  });
+});
+
+test('four scans sent in one go on one connection: three run, the fourth gets 503', async () => {
+  // All four pass the first busy check before any of them has taken a place, so only the second
+  // check, made as the place is taken, stops the fourth.
+  const nora = await newUser('nora');
+  const appId = await newApp(nora, PRIVATE_HOST);
+  const request = (connection) =>
+    `POST /api/apps/${appId}/scans HTTP/1.1\r\nHost: localhost\r\nCookie: ${nora.cookie}\r\nContent-Length: 0\r\nConnection: ${connection}\r\n\r\n`;
+  const socket = connect(server.address().port, 'localhost');
+  socket.write(request('keep-alive').repeat(3) + request('close'));
+  let answers = '';
+  for await (const chunk of socket) answers += chunk;
+  assert.deepEqual(answers.match(/HTTP\/1\.1 \d+/g), ['HTTP/1.1 201', 'HTTP/1.1 201', 'HTTP/1.1 201', 'HTTP/1.1 503']);
+  const { rowCount } = await pool.query('select 1 from scans where app_id = $1', [appId]);
+  assert.equal(rowCount, 3, 'the refused scan has no row');
 });
 
 test('URL cleaners accept the normal forms and reject the rest', () => {
