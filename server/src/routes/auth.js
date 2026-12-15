@@ -68,6 +68,11 @@ export const ipLimiter = rateLimit({
   message: tooMany,
 });
 
+// The per-account limit and readCredentials must see the same email and the same length limit.
+// When the limiter measured the untrimmed email, padding it with spaces skipped the limit.
+const MAX_EMAIL_LENGTH = 254;
+const normaliseEmail = (email) => email.trim().toLowerCase();
+
 // Per account: 5 failed log-ins per 15 minutes, from any IP. This protects one
 // account even from an attacker who rotates IP addresses. Successful log-ins do not count.
 // Accepted trade-off: anyone can lock an account for 15 minutes with 5 wrong passwords,
@@ -79,8 +84,9 @@ const emailLimiter = rateLimit({
   skipSuccessfulRequests: true,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
-  skip: (req) => typeof req.body?.email !== 'string' || req.body.email.length > 254,
-  keyGenerator: (req) => req.body.email.trim().toLowerCase(),
+  skip: (req) => typeof req.body?.email !== 'string'
+    || normaliseEmail(req.body.email).length > MAX_EMAIL_LENGTH,
+  keyGenerator: (req) => normaliseEmail(req.body.email),
   message: tooMany,
 });
 
@@ -91,8 +97,10 @@ function readCredentials(body) {
   if (typeof email !== 'string' || typeof password !== 'string') {
     return { error: 'Email and password are required' };
   }
-  const cleanEmail = email.trim().toLowerCase();
-  if (cleanEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+  const cleanEmail = normaliseEmail(email);
+  // \0 is refused because Postgres cannot store it and would answer with an error.
+  if (cleanEmail.length > MAX_EMAIL_LENGTH || cleanEmail.includes('\0')
+    || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return { error: 'Enter a valid email address' };
   }
   // bcrypt reads only the first 72 bytes, so longer passwords are refused, not silently cut.

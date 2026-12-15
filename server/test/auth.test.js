@@ -134,6 +134,49 @@ test('after 5 failed log-ins an account is locked for everyone, even with the ri
   assert.equal((await post('/api/auth/login', { email: target, password })).status, 429);
 });
 
+test('an email padded past 254 characters still counts towards the per-account limit', async () => {
+  const target = `test-${run}-padded@example.com`;
+  const padded = target + ' '.repeat(300);
+  assert.equal((await post('/api/auth/signup', { email: target, password })).status, 201);
+  // The padding is trimmed, so it reaches the real account: the right password logs in.
+  assert.equal((await post('/api/auth/login', { email: padded, password })).status, 200);
+
+  for (let i = 0; i < 5; i++) {
+    const res = await post('/api/auth/login', { email: padded, password: 'wrong password!' });
+    assert.equal(res.status, 401);
+  }
+  const sixth = await post('/api/auth/login', { email: padded, password: 'wrong password!' });
+  assert.equal(sixth.status, 429);
+  // The count is the account's own, so the plain email is locked too.
+  assert.equal((await post('/api/auth/login', { email: target, password })).status, 429);
+});
+
+test('an email with a null character is refused, not a server error', async () => {
+  const bad = `test-${run}-null@example.com\u0000`;
+  assert.equal((await post('/api/auth/login', { email: bad, password })).status, 401);
+  assert.equal((await post('/api/auth/signup', { email: bad, password })).status, 400);
+});
+
+test('tabs, newlines and capitals around an email count against the same account', async () => {
+  const target = `test-${run}-spacing@example.com`;
+  assert.equal((await post('/api/auth/signup', { email: target, password })).status, 201);
+
+  // Five failures, each written differently. All five must count for the sixth to be blocked.
+  const variants = [
+    `\t${target}\t`,
+    `${target}\n`,
+    target.toUpperCase(),
+    '\t'.repeat(300) + target,
+    target + '\n'.repeat(300),
+  ];
+  for (const variant of variants) {
+    const res = await post('/api/auth/login', { email: variant, password: 'wrong password!' });
+    assert.equal(res.status, 401);
+  }
+  const sixth = await post('/api/auth/login', { email: target, password: 'wrong password!' });
+  assert.equal(sixth.status, 429);
+});
+
 test('the 21st sign-up or log-in request from one IP within 15 minutes is blocked', async () => {
   const ip = newIp();
   for (let i = 0; i < 20; i++) {

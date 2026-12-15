@@ -3,7 +3,7 @@
 ## Each Trello card (from card 3)
 - Start in plan mode with one paragraph: what the card does, and what done looks like (a check someone can run). Paul approves it before any code.
 - No spec files for small cards. The paragraph goes at the top of the PR body.
-- One branch and one PR per card. Paul pushes and merges.
+- One branch and one PR per card. Claude pushes and opens the PR; it merges, with a merge commit, only after Paul confirms the checks are done.
 
 ## Decisions
 - Before proposing an approach, read `docs/decisions.md`.
