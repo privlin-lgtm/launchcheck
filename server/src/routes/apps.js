@@ -224,8 +224,7 @@ appsRouter.post(
   },
 );
 
-// POST /api/apps/:id/scans  { confirm_repo }  ->  201 { scan, checks, findings }, or 503 when
-// MAX_SCANS_IN_FLIGHT scans are already running (see above; no scan is saved).
+// POST /api/apps/:id/scans  { confirm_repo }  ->  201 { scan, checks, findings }.
 // Runs the security headers, secrets and Supabase checks side by side and saves the scan
 // with all findings. checks says how each check ended: 'done', 'failed', 'not_run', or
 // 'skipped' (Supabase only: the app has no Supabase project; not a failure).
