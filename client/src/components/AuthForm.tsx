@@ -1,3 +1,4 @@
+// The log-in and sign-up form. The passkey log-in steps are in store/authSlice.ts (passkeyLogin).
 import { useState, type FormEvent } from 'react'
 import { browserSupportsWebAuthn } from '@simplewebauthn/browser'
 import { useAppDispatch } from '../store'

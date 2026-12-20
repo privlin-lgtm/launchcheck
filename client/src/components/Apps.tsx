@@ -1,3 +1,4 @@
+// The apps view: add an app, scan it, filter its report, reopen past scans. Scan state stays here, not in Redux.
 import { useEffect, useState, type FormEvent } from 'react'
 import { useAppDispatch, useAppSelector } from '../store'
 import { api } from '../store/api'

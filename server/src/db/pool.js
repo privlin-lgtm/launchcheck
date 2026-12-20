@@ -1,3 +1,4 @@
+// Postgres connection: checks DATABASE_URL at startup and exports the pool every query uses.
 import pg from 'pg';
 
 // Fail at startup, loudly, if the database is not configured.

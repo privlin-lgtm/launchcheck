@@ -1,3 +1,4 @@
+// Passkey management in the account card. Logging in with a passkey is in store/authSlice.ts.
 import { useEffect, useState } from 'react'
 import {
   browserSupportsWebAuthn,

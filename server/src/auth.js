@@ -1,3 +1,4 @@
+// Login tokens: sign and verify the JWT, the cookie that carries it, and requireAuth for protected routes.
 import jwt from 'jsonwebtoken';
 
 // Fail at startup, loudly, if the signing key is missing or too short to be safe.

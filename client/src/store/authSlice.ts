@@ -1,3 +1,4 @@
+// Who is logged in: sign-up, log-in with a password or a passkey, log-out, and the "passkey on this device" note.
 import { createAsyncThunk, createSlice, isAnyOf } from '@reduxjs/toolkit'
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
 import { api } from './api'

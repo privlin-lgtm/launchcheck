@@ -31,6 +31,8 @@ function App() {
     }
   }
 
+  // Ask once on load whether the API and the database are up. Plain fetch, not api(): when the
+  // database is down the API answers 503 with { db: 'down', reason }, and the page shows that body.
   useEffect(() => {
     fetch('/api/health')
       .then(async (res) => {
