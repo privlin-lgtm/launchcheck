@@ -32,6 +32,11 @@ services:
       # service add this one by hand: the service's Environment page.
       - key: ANTHROPIC_API_KEY
         sync: false
+      # Lets the secrets check download public repos through the GitHub API. Without it every
+      # secrets check fails. Use a token with public-repo read access only. Like the key above,
+      # add it by hand on the existing service: the service's Environment page.
+      - key: GITHUB_TOKEN
+        sync: false
       # Passkeys belong to the site people see (the Vercel address), not to this Render host:
       # the browser talks to Vercel, and Vercel's rewrite forwards /api here. Not secrets.
       # The server refuses to start without them. Changing the RP ID makes every saved passkey

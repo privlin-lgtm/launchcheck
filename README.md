@@ -204,7 +204,7 @@ Tests and checks:
 
 - **Database:** Neon, AWS Europe Central 1 (Frankfurt). The connection string carries `sslmode=require`.
 - **API:** Render web service defined in [render.yaml](render.yaml): free plan, Frankfurt, root directory `server`. Migrations run on every start (`npm run migrate && npm start`); applied ones are skipped. Render waits for `/api/health` to answer 200, which it does only when the database is reachable, so a broken deploy never goes live.
-- **API settings:** `DATABASE_URL` and `ANTHROPIC_API_KEY` are set in the Render dashboard only. Render generates `JWT_SECRET`. `render.yaml` sets `WEBAUTHN_RP_ID` and `WEBAUTHN_ORIGIN` to the Vercel address. `GITHUB_TOKEN` is not in `render.yaml`: set it on the service's Environment page.
+- **API settings:** `DATABASE_URL` and `ANTHROPIC_API_KEY` are set in the Render dashboard only. Render generates `JWT_SECRET`. `render.yaml` sets `WEBAUTHN_RP_ID` and `WEBAUTHN_ORIGIN` to the Vercel address. `render.yaml` lists `GITHUB_TOKEN` without a value: set it on the service's Environment page.
 - **API health:** https://launchcheck-api-rtk0.onrender.com/api/health shows whether the API and the database are up. The API serves only `/api/*`, so its root answers 404.
 - **Client:** Vercel, root directory `client/`. The rewrite in [client/vercel.json](client/vercel.json) sends `/api/*` to the Render API, so the browser sees a single origin. The same file sets the front-end security headers. JSON allows no comments, so the explanation lives here.
 

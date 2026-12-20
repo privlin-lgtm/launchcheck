@@ -46,7 +46,7 @@ const origin = process.env.WEBAUTHN_ORIGIN;
 const rpProblem = relyingPartyProblem(rpID, origin);
 if (rpProblem) {
   throw new Error(
-    `${rpProblem} Locally: add WEBAUTHN_RP_ID=localhost and WEBAUTHN_ORIGIN=http://localhost:5174 ` +
+    `${rpProblem} Locally: add WEBAUTHN_RP_ID=localhost and WEBAUTHN_ORIGIN=http://localhost:5173 ` +
       'to server/.env. On Render: check the service Environment (render.yaml sets both).',
   );
 }
