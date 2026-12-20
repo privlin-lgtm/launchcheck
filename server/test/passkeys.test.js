@@ -9,7 +9,7 @@ import { relyingPartyProblem } from '../src/routes/passkeys.js';
 // Passkey routes against the real app and a real database, like auth.test.js. No real
 // authenticator: softPasskey() below signs the way a passkey does, with a Node key pair.
 // Needs DATABASE_URL (a local database, never production), JWT_SECRET, WEBAUTHN_RP_ID and
-// WEBAUTHN_ORIGIN (e.g. localhost and http://localhost:5174), and migration 004 applied.
+// WEBAUTHN_ORIGIN (e.g. localhost and the address Vite prints), and migration 004 applied.
 const server = app.listen(0);
 await new Promise((resolve) => server.once('listening', resolve));
 const base = `http://localhost:${server.address().port}`;
