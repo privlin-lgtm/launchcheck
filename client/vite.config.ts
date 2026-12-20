@@ -1,3 +1,4 @@
+// Vite config for the client: the React plugin, and the dev proxy from /api to the local Express server.
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 

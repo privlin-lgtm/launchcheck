@@ -1,3 +1,4 @@
+// Redux slice for the user's app list: load, add and remove, through the API.
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit'
 import { api } from './api'
 import { logout } from './authSlice'
