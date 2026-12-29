@@ -9,7 +9,8 @@ LaunchCheck is live. `README.md` describes what it does and how it is built.
 - Never read `.env` files.
 
 ## Each change
-- Start with one paragraph: what the change does, and what done looks like (a check someone can run). Paul approves it before any code. It goes at the top of the PR body.
+- Start in plan mode with one paragraph: what the change does, and what done looks like (a check someone can run). Paul approves it before any code.
+- No spec files for small changes. The paragraph goes at the top of the PR body.
 - One branch and one PR per change. Claude pushes the branch and opens the PR.
 - Before proposing an approach, read `docs/decisions.md`. When a real decision is made, add one line there: tried A, dropped because B, next C.
 
@@ -21,8 +22,8 @@ LaunchCheck is live. `README.md` describes what it does and how it is built.
 ## Review by risk
 1. Gate first, all green. `.github/workflows/checks.yml` runs the same checks on every PR; it deploys nothing.
    - client: `npm run lint` and `npm run build` (type check, then build);
-   - server: `npm test`, with `DATABASE_URL`, `JWT_SECRET`, `WEBAUTHN_RP_ID` and `WEBAUTHN_ORIGIN` set (the workflow has dummy values that work). On a new database, run `npm run migrate` first.
-2. Line-by-line read, then an independent Opus review, for:
+   - server: `npm test` (Git Bash, folder `server`, with `DATABASE_URL`, `JWT_SECRET`, `WEBAUTHN_RP_ID` and `WEBAUTHN_ORIGIN` inline; the workflow has dummy values that work). On a new database, run `npm run migrate` first.
+2. Line-by-line read, then an independent Opus (`deep`) review, for:
    - auth: `server/src/auth.js`, `server/src/routes/auth.js`, `server/src/routes/passkeys.js`;
    - permissions and user scoping: `server/src/routes/apps.js` and any new route;
    - database: `server/src/db/`, every SQL query, and the test guard `server/scripts/require-local-db.js`;
