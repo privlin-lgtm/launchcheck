@@ -2,6 +2,8 @@
 
 Real decisions only, one line each: tried A, dropped because B, next C. Newest first. Read before proposing an approach.
 
+- 2026-12-29 Test database guard: reading the host out of `DATABASE_URL` by hand dropped, because pg lets `?host=` in the query string win and fills a missing host from `PGHOST`; loading the guard with `node --import` dropped, because it repeats its message for every test file. Next: `npm test` first runs `server/scripts/require-local-db.js`, which asks pg which host it would use and refuses anything but this machine.
+
 - 2026-12-17 Database timeouts: `statement_timeout` (the database cancels the query) dropped, because pg sends it as a startup setting, which PgBouncer (Neon's pooled connections) refuses by default; not tried on Neon. Next: `query_timeout` 30 s and `connectionTimeoutMillis` 10 s in `server/src/db/pool.js`. Accepted: a query that times out may still finish inside the database, and a migration over 30 s fails the deploy.
 
 - 2026-12-15 Scans at once (M1 in the 5 Dec review): a cap of 2 dropped (Paul), because classmates may scan during the live demo; a single busy check dropped, because before the limiter four requests sent together all passed it, and after the limiter a refused scan uses up one of the user's 10; a `setImmediate` yield between files dropped, because gunzip already lets the event loop turn (at most 16 small files in a row, 8 ms on a laptop) and a yield cannot split one big file. Next: `MAX_SCANS_IN_FLIGHT = 3` across all accounts in `server/src/routes/apps.js`, in memory, checked before the limiter and again as the place is taken, 503 before any scan row, freed in a `finally`. Accepted: no per-user limit for now, so one account can hold all 3 places for up to about 15 seconds at a time.

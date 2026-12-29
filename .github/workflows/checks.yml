@@ -1,0 +1,71 @@
+# Checks on every pull request. They only read the code: nothing here deploys, and no secret is used.
+# Deploys are separate: Render and Vercel do them when main changes.
+name: Checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  client:
+    name: Client lint and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build # type check (tsc -b), then the Vite build
+
+  server:
+    name: Server tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    services:
+      # A throwaway database that lives only as long as this job.
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: launchcheck_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Dummy settings. The tests replace the AI client and the GitHub API with fakes, so no keys.
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/launchcheck_test
+      JWT_SECRET: dummy-value-for-tests-only-not-a-real-secret
+      WEBAUTHN_RP_ID: localhost
+      WEBAUTHN_ORIGIN: http://localhost:5173
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # server/package.json asks for ">=22", which Render resolves to the newest release (26 in December 2026).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm ci
+      - run: npm run migrate
+      - run: npm test

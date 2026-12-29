@@ -10,7 +10,7 @@
     "dev": "node --watch --env-file-if-exists=.env src/index.js",
     "start": "node src/index.js",
     "migrate": "node --env-file-if-exists=.env src/db/migrate.js",
-    "test": "node --env-file-if-exists=.env --test"
+    "test": "node --env-file-if-exists=.env scripts/require-local-db.js && node --env-file-if-exists=.env --test"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
