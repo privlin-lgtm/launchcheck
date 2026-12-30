@@ -145,11 +145,13 @@ server/                          Express API
   src/db/pool.js                 Shared Postgres connection pool
   src/db/migrate.js              Applies new .sql migrations in order
   src/db/migrations/             Schema changes, one numbered file each (001 to 005)
+  scripts/require-local-db.js    First step of npm test: refuses a database that is not local
   test/                          API and check tests (node:test)
 docs/PLAN.md                     Build plan and Trello card schedule
 docs/decisions.md                Decisions, newest first
 docs/agent-learnings.md          Corrections to the coding agent, one dated line each
 docs/screenshots/                The screenshots above
+.github/workflows/checks.yml     Checks that run on every pull request
 render.yaml                      Render Blueprint for the API
 CLAUDE.md                        How the project is worked on with Claude Code
 .env.example                     Template for server/.env
@@ -197,8 +199,9 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 Tests and checks:
 
-- Server: `cd server; npm test`. It needs the database and the four required settings, from `server/.env` or set in the shell. The tests replace the AI client and the GitHub API with fakes, so they need no API keys.
-- Client: `cd client; npm run lint` (oxlint) and `npx tsc -b` (type check).
+- Server: `cd server; npm test`. It needs the four required settings, from `server/.env` or set in the shell, and a local database that has been migrated: the tests write and delete rows, so `npm test` refuses a `DATABASE_URL` that is not on this machine. The tests replace the AI client and the GitHub API with fakes, so they need no API keys.
+- Client: `cd client; npm run lint` (oxlint) and `npm run build` (type check, then the Vite build).
+- Every pull request runs these checks on GitHub (`.github/workflows/checks.yml`), with a throwaway database and dummy settings.
 
 ## Deployment
 
