@@ -7,10 +7,8 @@ const guard = fileURLToPath(new URL('../scripts/require-local-db.js', import.met
 
 // Runs the guard the way npm test does. It never connects to anything.
 function runGuard(databaseUrl, extraEnv = {}) {
-  const env = { ...process.env, ...extraEnv };
-  delete env.DATABASE_URL;
-  if (!('PGHOST' in extraEnv)) delete env.PGHOST;
-  if (databaseUrl !== undefined) env.DATABASE_URL = databaseUrl;
+  // Node leaves out a setting whose value is undefined.
+  const env = { ...process.env, PGHOST: undefined, DATABASE_URL: databaseUrl, ...extraEnv };
   return spawnSync(process.execPath, [guard], { env, encoding: 'utf8' });
 }
 
@@ -38,8 +36,9 @@ test('any other database is refused before a test runs, without printing the pas
     ['postgres://me:hunter2@bad host/db'],
     // An unencoded @ and / in the password: pg takes part of the password for the host.
     ['postgres://me:pa@hunter2/word@ep-x.neon.tech/db'],
-    // On Windows, two leading slashes are a path to another computer.
+    // On Windows, two leading slashes, forward or back, are a path to another computer.
     ['postgres://me:hunter2@localhost/db?host=%2F%2Fserver%2Fpipe'],
+    ['postgres://me:hunter2@localhost/db?host=%2F%5Cserver%5Cpipe'],
   ]) {
     const { status, stderr } = runGuard(url, env);
     assert.equal(status, 1, url);

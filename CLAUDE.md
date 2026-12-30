@@ -17,7 +17,7 @@ LaunchCheck is live. `README.md` describes what it does and how it is built.
 ## Database
 - The API runs migrations every time it starts (`npm run migrate && npm start` in `render.yaml`), so a merged migration reaches the live database with that deploy.
 - Never edit a migration that has been applied. Add a new numbered file in `server/src/db/migrations/`.
-- `npm test` in `server/` writes and deletes rows in the database `DATABASE_URL` names, which can come from `server/.env`. It must be a local database. `npm test` refuses any other host, but it can't see a tunnel from localhost to a hosted database, and running `node --test` directly skips the guard. Do neither.
+- `npm test` in `server/` writes and deletes rows, so `DATABASE_URL` (often from `server/.env`) must name a local database. The guard refuses other hosts. Never get around it with a tunnel to a hosted database or by running `node --test` directly.
 
 ## Review by risk
 1. Gate first, all green. `.github/workflows/checks.yml` runs the same checks on every PR; it deploys nothing.

@@ -201,7 +201,7 @@ Tests and checks:
 
 - Server: `cd server; npm test`. It needs the four required settings, from `server/.env` or set in the shell, and a local database that has been migrated: the tests write and delete rows, so `npm test` refuses a `DATABASE_URL` that is not on this machine. The tests replace the AI client and the GitHub API with fakes, so they need no API keys.
 - Client: `cd client; npm run lint` (oxlint) and `npm run build` (type check, then the Vite build).
-- Every pull request runs these checks on GitHub (`.github/workflows/checks.yml`), with a throwaway database and dummy settings. The workflow deploys nothing.
+- Every pull request runs these checks on GitHub (`.github/workflows/checks.yml`), with a throwaway database and dummy settings.
 
 ## Deployment
 

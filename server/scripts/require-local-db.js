@@ -15,8 +15,8 @@ if (process.env.DATABASE_URL) {
     // An address pg cannot read is refused below, like any other that is not local.
   }
 
-  // One leading / is a Unix socket on this machine; two are a network path on Windows.
-  const local = LOCAL_HOSTS.has(host.toLowerCase()) || /^\/(?!\/)/.test(host);
+  // One leading / is a Unix socket on this machine; two, forward or back, are a network path on Windows.
+  const local = LOCAL_HOSTS.has(host.toLowerCase()) || /^\/(?![\/\\])/.test(host);
   if (!local) {
     // Never print the host or pg's error: a badly encoded password can end up in either.
     console.error(
